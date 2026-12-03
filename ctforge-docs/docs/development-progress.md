@@ -736,3 +736,30 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Verification: numbers captured from the built binary in this environment.
 - Remaining issues: scheduler O(tasks²) readiness and large-output memory ceilings
   not measured (MVP DAGs small); re-measure before optimizing.
+
+## T073 — MVP release gate (partial — tag pending owner)
+
+- Status: partial (verification complete; release **tag** deliberately deferred)
+- What was verified against `15-definition-of-done.md` §4:
+  - Clean **repository** checkout builds and tests green (190 tests). Note: the
+    `ghidra_script` test needs the bundled `scripts/ghidra/` fixture present in
+    the checkout — a full `git checkout`/`git archive` includes it.
+  - `init` / `add` / `inspect` / `plan` / `run` / `findings` / `report` all work
+    against a synthetic ELF through the real binary (verified manually).
+  - Tool discovery reports availability; missing optional tools degrade to skips.
+  - Dry-run is side-effect-free; no task runs during plan/dry-run.
+  - Default analysis is static; `with_authorization()` is defined but never
+    enabled, so no challenge binary executes and no network path exists.
+  - Markdown + JSON reports render from persisted records only.
+  - Output capture / timeout / cancellation / bounded concurrency work.
+  - Performance baseline recorded with real measurements.
+- Deliberately NOT done without owner confirmation:
+  - Creating a git tag / declaring a public "v0.1.0 release". Tagging a release
+    is an outward-facing act beyond autonomous checkpoint commits, so it is left
+    for the owner.
+  - `cargo audit` (needs the advisory DB / network) — recommended in release CI.
+  - A clean *VM/container* build (this environment is the dev box; "clean" here
+    means a fresh `git`-sourced tree).
+- Files changed: `docs/11-implementation-tasks.md`.
+- Remaining issues: to ship, the owner should (1) run `cargo audit`, (2) build
+  in a fresh container, (3) `git tag v0.1.0` when satisfied.
