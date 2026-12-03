@@ -2,10 +2,12 @@
 //!
 //! This module stays pure — no process spawning, no filesystem, no terminal.
 
+pub mod challenge;
 mod error;
 mod ids;
 pub mod workspace;
 
+pub use challenge::{Artifact, Challenge};
 pub use error::{DomainError, DomainResult};
 pub use ids::{ArtifactId, ChallengeId, ExecutionId, FindingId, RunId, WorkspaceId};
 pub use workspace::WorkspaceManifest;

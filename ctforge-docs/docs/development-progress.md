@@ -119,3 +119,25 @@ Network access is available in this environment; `Cargo.lock` is committed.
   a directory reference so every `load` returned `Missing`. Now only joins a
   non-empty remainder.
 - Remaining issues: none.
+
+## T013 — Challenge add / list / show
+
+- Status: complete
+- Implementation: Domain `Challenge` and `Artifact` entities. Streaming
+  `sha256_file` / `file_size` (bounded 64 KiB chunks). `storage::add_challenge`
+  copies the input into `challenges/<id>/inputs/<name>`, refuses non-files,
+  oversize inputs (2 GiB cap), control-char names and unsafe filenames, hashes
+  and sizes the copy, and writes a versioned `challenge.json` index.
+  `open_challenge` / `list_challenges` load by ID and scan the workspace.
+  Input is copied, never modified; no reference mode yet (deferred).
+- Files changed: `Cargo.toml`, `crates/ctforge/Cargo.toml`,
+  `src/domain/{mod,challenge}.rs`, `src/storage/{mod,hash,challenge}.rs`,
+  `tests/challenge_intake.rs`.
+- Tests executed: `cargo test --workspace` — 35 tests (26 unit + 9 integration).
+- Verification: fmt / clippy `-D warnings` / check / test all exit 0. Fixed two
+  real bugs caught by tests: `ChallengeIndex` persisted without `schema_version`
+  so every reload failed as corrupt (added the field + constructor), and clippy
+  flagged a collapsible if / non-key sort.
+- Remaining issues: `relative_path` uses `to_string_lossy`; non-UTF-8 workspace
+  paths would be lossy. Acceptable for MVP (UTF-8 workspaces recommended), worth
+  revisiting if non-UTF-8 support is required.

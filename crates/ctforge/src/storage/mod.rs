@@ -4,10 +4,14 @@
 //! directory layout, atomic JSON writes, and path-containment checks.
 
 mod atomic;
+mod challenge;
 mod document;
+mod hash;
 mod paths;
 
+pub use challenge::{AddOutcome, ChallengeIndex, add_challenge, list_challenges, open_challenge};
 pub use document::{LoadOutcome, load_versioned, store_versioned};
+pub use hash::{file_size, sha256_file};
 pub use paths::{WorkspaceLayout, resolve_within};
 
 use paths::ensure_contained_dir;
@@ -30,6 +34,10 @@ pub enum StorageError {
     InitConflict { path: PathBuf, reason: &'static str },
     #[error("workspace already initialized at {0}")]
     AlreadyInitialized(PathBuf),
+    #[error("challenge not found: {0}")]
+    ChallengeNotFound(crate::domain::ChallengeId),
+    #[error("input too large at {path}: {size} bytes (max {max})")]
+    InputTooLarge { path: PathBuf, size: u64, max: u64 },
     #[error("workspace manifest missing at {0}")]
     ManifestMissing(PathBuf),
     #[error("cannot read persisted document at {path}: {detail}")]
