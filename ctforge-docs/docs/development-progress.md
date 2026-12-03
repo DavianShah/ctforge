@@ -141,3 +141,19 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Remaining issues: `relative_path` uses `to_string_lossy`; non-UTF-8 workspace
   paths would be lossy. Acceptable for MVP (UTF-8 workspaces recommended), worth
   revisiting if non-UTF-8 support is required.
+
+## T014 — Artifact list / show / verify
+
+- Status: complete
+- Implementation: `storage::artifact` adds `list_artifacts`,
+  `show_artifact` (by ID across challenges), and `verify_artifact` which
+  recomputes SHA-256 of the stored file and compares to the recorded hash,
+  returning a `VerifyOutcome { recorded, actual, matches }`. Missing workspace
+  file is a typed error; unknown artifact is `ArtifactNotFound`. Provenance
+  fields (origin, parent, is_original, size, hash) already on `Artifact`.
+- Files changed: `src/storage/{mod,artifact}.rs`, `tests/artifact_verify.rs`.
+- Tests executed: `cargo test --workspace` — 41 tests (26 unit + 15 integration).
+- Verification: fmt / clippy `-D warnings` / check / test all exit 0. Six
+  integration tests cover verify-clean, hash-mismatch, truncation, list/show,
+  typed not-found and missing-file errors.
+- Remaining issues: none.

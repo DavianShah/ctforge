@@ -23,7 +23,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: traversal and escaping symlink tests pass.
 - [x] **T013** Implement challenge add/list/show.
   - Acceptance: input is copied by default, not modified, hashed and recorded.
-- [ ] **T014** Implement artifact list/show/verify and provenance fields.
+- [x] **T014** Implement artifact list/show/verify and provenance fields.
   - Acceptance: hash mismatch is detected and reported.
 
 ## Phase 2 — CLI and process runtime
