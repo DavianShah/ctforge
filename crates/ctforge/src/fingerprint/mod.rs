@@ -4,8 +4,10 @@
 //! tool is required (`02-architecture-design.md` §9). Signature matches carry a
 //! [`DetectionQuality`], never a fabricated probability.
 
+mod elf;
 mod signature;
 
+pub use elf::{ElfClass, ElfEndian, ElfFacts, machine_name, parse_elf_facts, read_elf_facts};
 pub use signature::{DetectedFormat, detect_format};
 
 use std::io::Read;

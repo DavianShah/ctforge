@@ -427,3 +427,20 @@ Network access is available in this environment; `Cargo.lock` is committed.
   rejection and arg-array (not shell string) serialization.
 - Remaining issues: `ctforge plan` CLI wiring (needs a profile→workflow source)
   lands with the ELF workflow profile (T054).
+
+## T050 — ELF fingerprint facts
+
+- Status: complete
+- Implementation: `fingerprint::elf` parses the fixed ELF header (class 32/64,
+  endianness, e_type, e_machine) from a bounded read, with an architecture
+  name table. Truncated headers, non-ELF input and invalid class/endianness are
+  typed errors, never guesses.
+- Files changed: `src/fingerprint/{mod,elf}.rs`.
+- Tests executed: `cargo test --workspace` — 123 tests (+7 ELF).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  ELF64/LE/x86-64, ELF32/BE/mips, aarch64, truncated, non-ELF, invalid class and
+  on-disk read.
+- Remaining issues: current `signature::detect_format` computes ELF fields with
+  `from_le_bytes` only; `elf::parse_elf_facts` is endian-correct. A later
+  refactor should route signature ELF detection through `parse_elf_facts` so
+  big-endian ELF is reported correctly. Noted for T051+ when facts are surfaced.
