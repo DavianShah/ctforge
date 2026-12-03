@@ -1,0 +1,138 @@
+# Implementation Tasks
+
+Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verified. These checkboxes are intentionally empty in the planning baseline.
+
+## Phase 0 — Repository bootstrap
+
+- [x] **T000** Inspect existing repository, choose final package/binary name, record current baseline and create initial ADR if needed.
+  - Acceptance: repo structure and constraints documented; no existing user code overwritten.
+- [x] **T001** Create Cargo workspace using Rust 2024 edition and stable toolchain.
+  - Acceptance: `cargo check --workspace` passes on supported Linux.
+- [ ] **T002** Add CI/local quality commands for fmt, check, test, clippy.
+  - Acceptance: CI runs on a clean checkout without challenge-specific external tools.
+- [ ] **T003** Add root `AGENTS.md`, documentation index and package documentation.
+  - Acceptance: coding agent entry points are clear and docs cross-links resolve.
+
+## Phase 1 — Domain and workspace foundation
+
+- [ ] **T010** Define domain IDs, enums, typed error categories and schema versions.
+  - Acceptance: pure unit tests for validation and serialization.
+- [ ] **T011** Implement workspace initialization and manifest validation.
+  - Acceptance: init creates documented layout; malformed/unsupported manifest fails with actionable error.
+- [ ] **T012** Implement atomic JSON read/write and path containment checks.
+  - Acceptance: traversal and escaping symlink tests pass.
+- [ ] **T013** Implement challenge add/list/show.
+  - Acceptance: input is copied by default, not modified, hashed and recorded.
+- [ ] **T014** Implement artifact list/show/verify and provenance fields.
+  - Acceptance: hash mismatch is detected and reported.
+
+## Phase 2 — CLI and process runtime
+
+- [ ] **T020** Define Clap command tree and global output conventions.
+  - Acceptance: help text, invalid input and exit codes match CLI spec.
+- [ ] **T021** Implement central process supervisor.
+  - Acceptance: args are passed literally; timeout, capture caps, cancellation, exit status and logs work.
+- [ ] **T022** Implement structured logging and JSON output separation.
+  - Acceptance: JSON stdout stays parseable; logs go to stderr/files.
+- [ ] **T023** Implement tool executable resolver and version probe abstraction.
+  - Acceptance: available/missing/misconfigured/version-unsupported states distinguished.
+- [ ] **T024** Add fake-process integration test harness.
+  - Acceptance: no test requires a real external analyzer.
+
+## Phase 3 — Fingerprinting and findings
+
+- [ ] **T030** Implement streaming SHA-256 and bounded file metadata collection.
+  - Acceptance: large file tests do not read entire file into memory.
+- [ ] **T031** Implement native signature checks for a small initial format set.
+  - Acceptance: exact signatures and truncated/ambiguous/unknown cases covered.
+- [ ] **T032** Add optional `file` adapter and parser.
+  - Acceptance: raw output preserved and parser version/limitations documented.
+- [ ] **T033** Define normalized Finding and Evidence entities.
+  - Acceptance: every finding validates evidence references.
+- [ ] **T034** Implement findings list/show and severity/confidence vocabulary.
+  - Acceptance: no finding is emitted without provenance/evidence.
+
+## Phase 4 — Workflow engine
+
+- [ ] **T040** Define versioned workflow/task schema.
+  - Acceptance: unknown adapters/refs/conditions rejected before run.
+- [ ] **T041** Implement DAG validation and deterministic planning.
+  - Acceptance: cycle and dependency tests pass.
+- [ ] **T042** Implement bounded scheduler and per-adapter concurrency.
+  - Acceptance: synthetic workflow never exceeds configured process limit.
+- [ ] **T043** Implement partial failure, skip semantics and cancellation recovery.
+  - Acceptance: independent branches complete when an optional task fails.
+- [ ] **T044** Implement dry-run plan output.
+  - Acceptance: exact executable and argument arrays shown; no child command invoked.
+
+## Phase 5 — First static ELF workflow
+
+- [ ] **T050** Implement ELF fingerprint facts and architecture metadata.
+  - Acceptance: test fixtures cover 32/64-bit, endianness, invalid/truncated ELF.
+- [ ] **T051** Add `strings` adapter.
+  - Acceptance: bounded output, path-with-spaces, non-zero and parser errors covered.
+- [ ] **T052** Add `readelf` adapter for headers/sections/symbols.
+  - Acceptance: supported versions tested; raw output preserved.
+- [ ] **T053** Add `checksec` adapter with implementation/version detection.
+  - Acceptance: unknown implementation is reported unsupported, not misparsed.
+- [ ] **T054** Define `reverse.elf-triage` workflow profile.
+  - Acceptance: dry-run is deterministic and missing tools are shown.
+- [ ] **T055** Add Ghidra Headless adapter detection and invocation builder.
+  - Acceptance: unit tests for invocation, timeout, version, unique project path.
+- [ ] **T056** Write Ghidra post-script to export versioned JSON.
+  - Acceptance: fixture validates program metadata/function records; script hash recorded.
+- [ ] **T057** Add optional Ghidra integration test.
+  - Acceptance: runs only when an explicit Ghidra path is configured.
+
+## Phase 6 — Reporting and hardening
+
+- [ ] **T060** Implement Markdown report from persisted records.
+  - Acceptance: report generation does not execute tools.
+- [ ] **T061** Implement versioned JSON report.
+  - Acceptance: JSON validates against fixture/schema and includes execution failures.
+- [ ] **T062** Add terminal-output sanitization and safe excerpts.
+  - Acceptance: escape-sequence/log-injection tests pass.
+- [ ] **T063** Add workspace recovery and corruption diagnostics.
+  - Acceptance: partial run after interruption remains inspectable.
+- [ ] **T064** Add cache only for deterministic static adapters.
+  - Acceptance: complete cache key invalidates on file/tool/parser/config changes.
+- [ ] **T065** Conduct security review and release checklist.
+  - Acceptance: all P0 security gates pass.
+
+## Phase 7 — MVP release
+
+- [ ] **T070** Complete clean Linux installation/build documentation.
+- [ ] **T071** Run end-to-end workflow against synthetic ELF fixture.
+- [ ] **T072** Record baseline performance and resource behavior.
+- [ ] **T073** Tag first MVP release after Definition of Done passes.
+
+## Post-MVP backlog
+
+- [ ] **T100** Artifact relationship graph and recursive extraction with quotas.
+- [ ] **T101** Deterministic rule-pack system and rule pack validation.
+- [ ] **T102** Forensics profile: ExifTool, Binwalk, YARA, PCAP/tshark.
+- [ ] **T103** Crypto profile: encodings, classical ciphers, frequency analysis, hash identification and local solvers.
+- [ ] **T104** PWN profile: GDB/pwntools, checksec, cyclic offsets, ROP helpers (dynamic steps gated).
+- [ ] **T105** Steganography and audio/image helpers.
+- [ ] **T106** Web challenge profile with explicit endpoint scope and no broad scanning.
+- [ ] **T107** Mobile and Hardware profiles.
+- [ ] **T108** Optional Ratatui TUI.
+- [ ] **T109** External plugin process protocol and SDK.
+- [ ] **T110** SQLite evaluation if filesystem indexing becomes a bottleneck.
+- [ ] **T111** Dynamic local sandbox backend.
+- [ ] **T112** Scoped remote challenge session manager.
+- [ ] **T113** Advanced deterministic solvers (Z3, symbolic execution, fuzzing integrations).
+
+## Task execution policy
+
+- Do tasks in dependency order; do not jump to T055 before runtime and workflow contracts exist.
+- One task may be split into small subtasks, but keep its acceptance criteria intact.
+- Update a checkbox only after tests pass.
+- Any scope change requires an ADR and PRD/roadmap update.
+- The owner may reprioritize for deadline, but must preserve the security and evidence foundations.
+
+## Recommended critical path
+
+T000–T003 → T010–T014 → T020–T024 → T030–T034 → T040–T044 → T050–T057 → T060–T065 → T070–T073.
+
+For a tight deadline, defer Ratatui, plugin SDK, database, remote workflows, and advanced solver integrations.

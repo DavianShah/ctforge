@@ -1,0 +1,11 @@
+[package]
+name = "ctforge"
+description = "AI-free, local-first CTF reconnaissance and analysis orchestrator"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ctforge"
+path = "src/main.rs"

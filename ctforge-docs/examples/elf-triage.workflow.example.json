@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "workflow_id": "reverse.elf-triage",
+  "workflow_version": "0.1.0",
+  "title": "Static ELF Triage",
+  "execution_class": "static",
+  "tasks": [
+    {
+      "task_key": "identify",
+      "adapter_id": "system.file",
+      "depends_on": [],
+      "input_artifact": "$primary_artifact",
+      "optional": false,
+      "timeout_seconds": 10,
+      "stdout_limit_bytes": 1048576,
+      "stderr_limit_bytes": 262144
+    },
+    {
+      "task_key": "strings",
+      "adapter_id": "bin.strings",
+      "depends_on": [
+        "identify"
+      ],
+      "input_artifact": "$primary_artifact",
+      "optional": true,
+      "timeout_seconds": 30,
+      "stdout_limit_bytes": 16777216,
+      "stderr_limit_bytes": 1048576
+    },
+    {
+      "task_key": "elf_headers",
+      "adapter_id": "elf.readelf",
+      "depends_on": [
+        "identify"
+      ],
+      "input_artifact": "$primary_artifact",
+      "optional": true,
+      "timeout_seconds": 20,
+      "stdout_limit_bytes": 4194304,
+      "stderr_limit_bytes": 1048576
+    },
+    {
+      "task_key": "ghidra",
+      "adapter_id": "reverse.ghidra-headless",
+      "depends_on": [
+        "identify"
+      ],
+      "input_artifact": "$primary_artifact",
+      "optional": true,
+      "condition": {
+        "fact_exists": "fingerprint.elf"
+      },
+      "timeout_seconds": 300,
+      "stdout_limit_bytes": 4194304,
+      "stderr_limit_bytes": 4194304,
+      "max_concurrency": 1
+    }
+  ]
+}
