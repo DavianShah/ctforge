@@ -289,3 +289,21 @@ Network access is available in this environment; `Cargo.lock` is committed.
   because one test forked while another held a script's write fd. Fixed by
   serializing the write→spawn window with an async mutex (`common::serial_guard`),
   not by loosening assertions.
+
+## T033 — Finding and Evidence entities
+
+- Status: complete
+- Implementation: `domain::finding` defines `Finding` (normalized observation with
+  severity/confidence/status) and `Evidence` (typed `EvidenceType`,
+  tagged `EvidenceLocation`, bounded excerpt, `raw_ref`, `EvidenceProvenance`).
+  Validation enforces ADR-008 invariants: a finding must have unique non-empty
+  evidence IDs, every referenced evidence must exist, evidence must point back
+  at its finding, and excerpts are capped at 4096 chars. Data-only; persistence
+  that resolves run references comes with workflow execution.
+- Files changed: `src/domain/{mod,finding}.rs`.
+- Tests executed: `cargo test --workspace` — 90 tests (+6 finding validation).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  no-evidence rejection, empty IDs, missing references, cross-finding mismatch
+  and oversized excerpts.
+- Remaining issues: `findings list/show` CLI (T034) needs run persistence; the
+  domain model is ready for it.

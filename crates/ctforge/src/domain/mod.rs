@@ -4,11 +4,16 @@
 
 pub mod challenge;
 mod error;
+pub mod finding;
 mod ids;
 pub mod workspace;
 
 pub use challenge::{Artifact, Challenge};
 pub use error::{DomainError, DomainResult};
+pub use finding::{
+    Evidence, EvidenceLocation, EvidenceProvenance, EvidenceType, Finding, FindingError,
+    FindingStatus,
+};
 pub use ids::{ArtifactId, ChallengeId, ExecutionId, FindingId, RunId, WorkspaceId};
 pub use workspace::WorkspaceManifest;
 

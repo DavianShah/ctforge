@@ -47,7 +47,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: exact signatures and truncated/ambiguous/unknown cases covered.
 - [ ] **T032** Add optional `file` adapter and parser.
   - Acceptance: raw output preserved and parser version/limitations documented.
-- [ ] **T033** Define normalized Finding and Evidence entities.
+- [x] **T033** Define normalized Finding and Evidence entities.
   - Acceptance: every finding validates evidence references.
 - [ ] **T034** Implement findings list/show and severity/confidence vocabulary.
   - Acceptance: no finding is emitted without provenance/evidence.
