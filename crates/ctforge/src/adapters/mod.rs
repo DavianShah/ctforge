@@ -7,6 +7,7 @@
 
 pub mod checksec;
 pub mod file;
+pub mod ghidra;
 pub mod readelf;
 pub mod strings;
 

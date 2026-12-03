@@ -77,7 +77,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: unknown implementation is reported unsupported, not misparsed.
 - [x] **T054** Define `reverse.elf-triage` workflow profile.
   - Acceptance: dry-run is deterministic and missing tools are shown.
-- [ ] **T055** Add Ghidra Headless adapter detection and invocation builder.
+- [x] **T055** Add Ghidra Headless adapter detection and invocation builder.
   - Acceptance: unit tests for invocation, timeout, version, unique project path.
 - [ ] **T056** Write Ghidra post-script to export versioned JSON.
   - Acceptance: fixture validates program metadata/function records; script hash recorded.

@@ -518,3 +518,24 @@ Network access is available in this environment; `Cargo.lock` is committed.
   triage profile does not yet emit structured ELF facts into findings until run
   execution persists them (T033 model ready). Ghidra optional step (T055+) not
   yet added to this profile.
+
+## T055 — Ghidra Headless adapter (invocation builder)
+
+- Status: complete
+- Implementation: `adapters::ghidra::GhidraAdapter` (static,
+  `reverse.ghidra-headless`). `resolve_executable` checks an explicit path then
+  `$GHIDRA_HOME/support/analyzeHeadless`; a missing install is `None`, not a
+  crash. `plan()` builds the documented `analyzeHeadless <project_location>
+  <project_name> -import <file> -overwrite` invocation as an argument vector,
+  with a unique per-execution project name (pid + nanosecond) to avoid project-lock
+  collisions and a long-but-finite timeout. `parse` records timeout/non-zero as
+  limitations while retaining raw output. Validated by fixtures — no Ghidra in CI.
+- Files changed: `src/adapters/{mod,ghidra}.rs`.
+- Tests executed: `cargo test --workspace` — 147 tests (+6 ghidra).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  argument-vector (no shell), per-call project-name uniqueness, finite timeout,
+  missing/explicit-path resolution and timeout-failure raw retention.
+- Remaining issues: `plan()` uses a placeholder executable when Ghidra is absent
+  so it is total; a real run requires the executable to resolve. The JSON export
+  post-script (T056) and its parse are separate. Running analysis is gated behind
+  an explicit configured path and is not in the default profile.
