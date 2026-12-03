@@ -208,7 +208,9 @@ fn report(
             crate::reporting::render_challenge_markdown(&ws, id)?
         }
     } else {
-        return Err(AppError::NotImplemented("report --format json"));
+        return Err(AppError::Storage(StorageError::InvalidPath(format!(
+            "unknown report format: {fmt} (expected md or json)"
+        ))));
     };
 
     if let Some(path) = output {
