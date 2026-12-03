@@ -4,9 +4,11 @@
 
 mod error;
 mod ids;
+pub mod workspace;
 
 pub use error::{DomainError, DomainResult};
 pub use ids::{ArtifactId, ChallengeId, ExecutionId, FindingId, RunId, WorkspaceId};
+pub use workspace::WorkspaceManifest;
 
 use serde::{Deserialize, Serialize};
 

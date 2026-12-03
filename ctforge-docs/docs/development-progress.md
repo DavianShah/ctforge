@@ -80,3 +80,24 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Remaining issues: none.
 
 ---
+
+## T011 — Workspace init and manifest validation
+
+- Status: complete
+- Implementation: `domain::WorkspaceManifest` (schema_version, workspace_id,
+  name, created_at via RFC 3339 `time`, ctforge version, default config) with
+  validation (schema version, non-empty / bounded / control-char-free name).
+  `storage::init` creates the documented layout (`challenges`, `cache`, `logs`,
+  `exports`, `ctforge.json`), refuses non-empty unrelated dirs and re-init, and
+  writes the manifest atomically. `Workspace::open` reloads and validates.
+  Added `atomic` writes (temp + fsync + rename) and `resolve_within` path
+  containment (lexical traversal + symlink-escape rejection).
+  Deps: time, tempfile (dev). ADR-012 layout unchanged.
+- Files changed: `Cargo.toml`, `crates/ctforge/Cargo.toml`, `src/lib.rs`,
+  `src/domain/{mod,workspace}.rs`, `src/storage/{mod,atomic,paths}.rs`,
+  `tests/workspace_init.rs`.
+- Tests executed: `cargo test --workspace` — 21 tests (17 unit + 4 integration).
+- Verification: fmt / clippy `-D warnings` / check / test all exit 0. Fixed a
+  real bug found by tests: init validated layout before creating the root, so
+  canonicalization failed; root is now created first.
+- Remaining issues: none.
