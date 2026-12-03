@@ -9,6 +9,7 @@ use ctforge::exit;
 
 fn main() -> ProcExit {
     let cli = Cli::parse();
+    ctforge::logging::init(cli.verbose, cli.quiet);
 
     match app::run(&cli) {
         Ok(output) => {

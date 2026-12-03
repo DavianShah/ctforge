@@ -101,6 +101,35 @@ fn opening_missing_workspace_exits_3() {
 }
 
 #[test]
+fn verbose_logs_go_to_stderr_not_stdout() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = base.path().join("ws");
+    ctforge().args(["init"]).arg(&ws).assert().success();
+
+    let src = base.path().join("a.bin");
+    std::fs::write(&src, b"data").unwrap();
+
+    let assert = ctforge()
+        .args(["--json", "-v", "-w"])
+        .arg(&ws)
+        .args(["challenge", "add"])
+        .arg(&src)
+        .args(["-n", "J"])
+        .assert()
+        .success();
+
+    // stdout must still be valid JSON even with verbose logging enabled.
+    let stdout = assert.get_output().stdout.clone();
+    serde_json::from_slice::<serde_json::Value>(&stdout).expect("stdout must remain JSON");
+    // And the log line must appear on stderr.
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("challenge added"),
+        "expected log on stderr, got: {stderr}"
+    );
+}
+
+#[test]
 fn unimplemented_command_exits_2() {
     ctforge().args(["plan", "whatever"]).assert().code(2);
 }

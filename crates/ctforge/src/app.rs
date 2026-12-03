@@ -72,6 +72,11 @@ fn challenge_add(
             .unwrap_or_else(|| "challenge".to_string())
     });
     let outcome = storage::add_challenge(&ws, &path, name)?;
+    tracing::info!(
+        challenge_id = %outcome.challenge.challenge_id,
+        artifact_id = %outcome.artifact.artifact_id,
+        "challenge added"
+    );
     if cli.json {
         Ok(CommandOutput {
             ok: true,

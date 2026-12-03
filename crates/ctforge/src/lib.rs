@@ -7,6 +7,7 @@ pub mod app;
 pub mod cli;
 pub mod domain;
 pub mod exit;
+pub mod logging;
 pub mod runtime;
 pub mod storage;
 

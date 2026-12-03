@@ -201,3 +201,20 @@ Network access is available in this environment; `Cargo.lock` is committed.
   env-allowlist.
 - Remaining issues: descendant cleanup beyond the process group (e.g. a tool
   that double-forks into a new session) is not guaranteed; documented ceiling.
+
+## T022 — Structured logging and stdout/stderr separation
+
+- Status: complete
+- Implementation: `logging::init(verbose, quiet)` installs a `tracing_subscriber`
+  fmt subscriber writing **only to stderr**, with `RUST_LOG` override and
+  verbose→debug / quiet→error / default→info. Idempotent (ignores the
+  already-installed case). `main` initializes it from global flags; `app`
+  emits a structured `challenge added` event. Deps: tracing, tracing-subscriber
+  (fmt, env-filter).
+- Files changed: `Cargo.toml`, `crates/ctforge/Cargo.toml`, `src/{lib,main,app,logging}.rs`,
+  `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 61 tests.
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. New E2E test
+  proves `--json -v` stdout stays valid JSON while the log line lands on stderr.
+- Remaining issues: logs are human-formatted, not JSON; structured JSON log
+  output is not required for MVP and can be added later.
