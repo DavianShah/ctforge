@@ -6,6 +6,7 @@
 pub mod adapters;
 pub mod app;
 pub mod cli;
+pub mod diagnostics;
 pub mod domain;
 pub mod exit;
 pub mod fingerprint;

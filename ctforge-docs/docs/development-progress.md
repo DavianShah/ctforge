@@ -630,3 +630,22 @@ Network access is available in this environment; `Cargo.lock` is committed.
   control-rejected at the boundary) and that JSON mode stays valid JSON.
 - Remaining issues: excerpt capping already enforced in the findings domain
   (4096 chars) and report renderers; sanitization is terminal-only by design.
+
+## T063 — Workspace recovery and corruption diagnostics
+
+- Status: complete
+- Implementation: `diagnostics::diagnose` inspects a workspace and returns a
+  `WorkspaceHealth` of typed `Diagnostic`s: missing directory / manifest are
+  errors with a "run `ctforge init`" hint; a corrupt manifest is an actionable
+  error ("unreadable or invalid ... restore or remove"); a wrong challenge schema
+  version is a warning (not a hard error); partial `runs/` are reported as
+  inspectable. Wired to `ctforge status` (text + JSON), exit 1 when problems.
+- Files changed: `src/lib.rs`, `src/{diagnostics,app/mod}.rs`, `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 179 tests (+6 diagnostics, +1 CLI).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  missing dir/manifest, healthy workspace, corrupt manifest, wrong-version
+  warning, partial-run inspectability, and an E2E healthy→corrupt status.
+- Remaining issues: recovery is read-only advice (restore/remove); no automated
+  repair. A corrupt challenge.json blocks that challenge only — other challenges
+  still load. Run resumption (resume vs new-run) is an explicit MVP "new-run-only"
+  choice per `06-user-workflows.md` §8.

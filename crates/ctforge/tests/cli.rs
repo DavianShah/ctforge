@@ -435,6 +435,31 @@ fn json_mode_keeps_valid_json_not_sanitized_to_text() {
 }
 
 #[test]
+fn status_reports_healthy_and_corrupt() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+
+    ctforge()
+        .args(["-w"])
+        .arg(ws.root())
+        .args(["status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Workspace status: OK"));
+
+    // Corrupt the manifest and expect a non-success status with an error.
+    std::fs::write(ws.root().join("ctforge.json"), "{ broken").unwrap();
+    let assert = ctforge()
+        .args(["-w"])
+        .arg(ws.root())
+        .args(["status"])
+        .assert()
+        .code(1);
+    let text = String::from_utf8_lossy(&assert.get_output().stdout).to_string();
+    assert!(text.contains("PROBLEMS"), "{text}");
+}
+
+#[test]
 fn unimplemented_command_exits_2() {
     // `cache` has no behavior yet; it must exit 2 (usage), not pretend success.
     ctforge().args(["cache", "stats"]).assert().code(2);

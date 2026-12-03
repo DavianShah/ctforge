@@ -24,6 +24,7 @@ pub struct CommandOutput {
 pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
     match &cli.command {
         Command::Init { path, name } => init(path.clone(), name.clone()),
+        Command::Status => status(cli),
         Command::Challenge { command } => match command {
             ChallengeCommand::Add { path, name } => challenge_add(cli, path.clone(), name.clone()),
             ChallengeCommand::List => challenge_list(cli),
@@ -287,6 +288,25 @@ fn render_facts(cli: &Cli, label: &str, facts: FileFacts) -> Result<CommandOutpu
                 "Target: {}\nSHA-256: {}\nSize: {} bytes\nFormat: {:?}\nDetection: {:?}\nNo challenge binary was executed.",
                 label, facts.sha256, facts.size_bytes, facts.format, facts.detection_quality
             ),
+        })
+    }
+}
+
+/// Report workspace health and corruption diagnostics.
+fn status(cli: &Cli) -> Result<CommandOutput, AppError> {
+    let root = cli.workspace.clone().unwrap_or_else(|| PathBuf::from("."));
+    let health = crate::diagnostics::diagnose(&root)?;
+    let ok = health.is_healthy();
+    if cli.json {
+        let payload = serde_json::json!({ "ok": ok, "health": health });
+        Ok(CommandOutput {
+            ok,
+            text: serde_json::to_string_pretty(&payload)?,
+        })
+    } else {
+        Ok(CommandOutput {
+            ok,
+            text: crate::diagnostics::render_text(&health),
         })
     }
 }

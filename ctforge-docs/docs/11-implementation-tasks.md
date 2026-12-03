@@ -92,7 +92,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: JSON validates against fixture/schema and includes execution failures.
 - [x] **T062** Add terminal-output sanitization and safe excerpts.
   - Acceptance: escape-sequence/log-injection tests pass.
-- [ ] **T063** Add workspace recovery and corruption diagnostics.
+- [x] **T063** Add workspace recovery and corruption diagnostics.
   - Acceptance: partial run after interruption remains inspectable.
 - [ ] **T064** Add cache only for deterministic static adapters.
   - Acceptance: complete cache key invalidates on file/tool/parser/config changes.
