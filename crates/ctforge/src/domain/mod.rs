@@ -1,0 +1,144 @@
+//! Stable domain types: typed IDs, enums and the persisted schema version.
+//!
+//! This module stays pure — no process spawning, no filesystem, no terminal.
+
+mod error;
+mod ids;
+
+pub use error::{DomainError, DomainResult};
+pub use ids::{ArtifactId, ChallengeId, ExecutionId, FindingId, RunId, WorkspaceId};
+
+use serde::{Deserialize, Serialize};
+
+/// Version of the persisted JSON formats produced by this build.
+///
+/// Bump on any breaking change to a persisted document and add a migration
+/// plus fixtures (see `ctforge-docs/docs/05-data-model.md` §4).
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// How a piece of evidence was established. Deliberately non-numeric so we do
+/// not invent probabilities a detector did not measure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetectionQuality {
+    ExactMagic,
+    ToolReported,
+    Heuristic,
+    Unknown,
+}
+
+/// Execution class of a task. Static is the default and only class permitted
+/// without explicit authorization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionClass {
+    Static,
+    DynamicLocal,
+    RemoteScoped,
+}
+
+/// Lifecycle state of a task within a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Planned,
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    TimedOut,
+    Cancelled,
+    SkippedToolMissing,
+    SkippedConditionFalse,
+    SkippedDependencyFailed,
+    RequiresAuthorization,
+    Unsupported,
+}
+
+impl TaskStatus {
+    /// True when the task produced usable results.
+    pub fn is_success(self) -> bool {
+        matches!(self, TaskStatus::Succeeded)
+    }
+
+    /// True when the task was not run and is not expected to run.
+    pub fn is_skipped(self) -> bool {
+        matches!(
+            self,
+            TaskStatus::SkippedToolMissing
+                | TaskStatus::SkippedConditionFalse
+                | TaskStatus::SkippedDependencyFailed
+        )
+    }
+}
+
+/// Tool availability as reported by a version probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolAvailability {
+    Available,
+    NotFound,
+    VersionUnsupported,
+    Misconfigured,
+    ProbeFailed,
+}
+
+/// Origin of an artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactOrigin {
+    UserInput,
+    Extracted,
+    Generated,
+    ToolOutput,
+}
+
+/// Finding severity. Informational by default; CTF observations are rarely
+/// high-impact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Info,
+    Low,
+    Medium,
+    High,
+    Critical,
+    Unknown,
+}
+
+/// Strength of the evidence behind a finding — not exploitability probability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+    Confirmed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enums_round_trip_as_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&TaskStatus::SkippedDependencyFailed).unwrap(),
+            "\"skipped_dependency_failed\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ExecutionClass::DynamicLocal).unwrap(),
+            "\"dynamic_local\""
+        );
+        let back: TaskStatus = serde_json::from_str("\"skipped_tool_missing\"").unwrap();
+        assert_eq!(back, TaskStatus::SkippedToolMissing);
+    }
+
+    #[test]
+    fn skip_semantics_are_correct() {
+        assert!(TaskStatus::SkippedToolMissing.is_skipped());
+        assert!(!TaskStatus::Failed.is_skipped());
+        assert!(TaskStatus::Succeeded.is_success());
+        assert!(!TaskStatus::TimedOut.is_success());
+    }
+}

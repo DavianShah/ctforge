@@ -15,7 +15,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 
 ## Phase 1 — Domain and workspace foundation
 
-- [ ] **T010** Define domain IDs, enums, typed error categories and schema versions.
+- [x] **T010** Define domain IDs, enums, typed error categories and schema versions.
   - Acceptance: pure unit tests for validation and serialization.
 - [ ] **T011** Implement workspace initialization and manifest validation.
   - Acceptance: init creates documented layout; malformed/unsupported manifest fails with actionable error.

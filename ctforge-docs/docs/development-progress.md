@@ -61,4 +61,22 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Verification: `ls` confirmed each documented entry point exists.
 - Remaining issues: none.
 
+## T010 — Domain IDs, enums, typed errors, schema version
+
+- Status: complete
+- Implementation: Added `domain` module (pure, no I/O). Typed newtype IDs via a
+  macro (`WorkspaceId`, `ChallengeId`, `ArtifactId`, `RunId`, `ExecutionId`,
+  `FindingId`) serialize as UUID strings and support `parse`. Added status enums
+  (`TaskStatus`, `ToolAvailability`, `ExecutionClass`, `ArtifactOrigin`,
+  `Severity`, `Confidence`, `DetectionQuality`) with snake_case serde and helper
+  predicates. Added `SCHEMA_VERSION = 1` and `DomainError` (`InvalidId`,
+  `UnsupportedSchemaVersion`, `InvalidField`) with `check_schema_version`.
+  Deps: serde, serde_json, uuid (v4), thiserror.
+- Files changed: `Cargo.toml`, `crates/ctforge/Cargo.toml`, `src/lib.rs`,
+  `src/main.rs`, `src/domain/{mod,ids,error}.rs`.
+- Tests executed: `cargo test --workspace` — 7 unit tests pass (serde round-trip,
+  skip/success semantics, ID parse rejection, schema-version mismatch).
+- Verification: fmt / clippy (-D warnings) / check / test all exit 0.
+- Remaining issues: none.
+
 ---
