@@ -37,10 +37,18 @@ pub fn detect_format(header: &[u8]) -> (DetectedFormat, DetectionQuality) {
         if rest.len() >= 14 {
             let class = rest[0];
             let endian = rest[1];
-            let e_type = u16::from_le_bytes([rest[12], rest[13]]);
+            // e_type / e_machine are endian-dependent fixed-width fields.
+            let read_u16 = |hi_lo: [u8; 2]| -> u16 {
+                if endian == 2 {
+                    u16::from_be_bytes(hi_lo)
+                } else {
+                    u16::from_le_bytes(hi_lo)
+                }
+            };
+            let e_type = read_u16([rest[12], rest[13]]);
             // e_machine is at offset 18 of the full header (rest index 14).
             let machine = if rest.len() >= 16 {
-                u16::from_le_bytes([rest[14], rest[15]])
+                read_u16([rest[14], rest[15]])
             } else {
                 0
             };
@@ -143,6 +151,29 @@ mod tests {
         assert_eq!(detect_format(b"PK\x03\x04rest").0, DetectedFormat::Zip);
         assert_eq!(detect_format(b"\x1f\x8b\x08").0, DetectedFormat::Gzip);
         assert_eq!(detect_format(b"%PDF-1.7").0, DetectedFormat::Pdf);
+    }
+
+    #[test]
+    fn big_endian_elf_fields_are_decoded_big_endian() {
+        // ELF32 big-endian, e_type=2 (EXEC), machine=0x0008 (MIPS).
+        let mut h = vec![0u8; 64];
+        h[0..4].copy_from_slice(b"\x7fELF");
+        h[4] = 1; // 32-bit
+        h[5] = 2; // big-endian
+        h[16..18].copy_from_slice(&2u16.to_be_bytes());
+        h[18..20].copy_from_slice(&0x0008u16.to_be_bytes());
+        assert_eq!(
+            detect_format(&h),
+            (
+                DetectedFormat::Elf {
+                    class: 1,
+                    endian: 2,
+                    e_type: 2,
+                    machine: 0x0008
+                },
+                DetectionQuality::ExactMagic
+            )
+        );
     }
 
     #[test]
