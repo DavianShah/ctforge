@@ -218,3 +218,20 @@ Network access is available in this environment; `Cargo.lock` is committed.
   proves `--json -v` stdout stays valid JSON while the log line lands on stderr.
 - Remaining issues: logs are human-formatted, not JSON; structured JSON log
   output is not required for MVP and can be added later.
+
+## T023 — Tool resolver and version probe
+
+- Status: complete
+- Implementation: `tools::resolve_executable` resolves from an explicit path or
+  `PATH` (no shell), requiring a regular file with an executable bit on Unix.
+  `probe_tool` runs a version command through the `ProcessRunner` (bounded
+  timeout, 64 KiB caps) and returns a `ToolStatus` distinguishing
+  `Available` / `NotFound` / `Misconfigured` / `ProbeFailed`, capturing the
+  first version line. Non-zero exit and timeout are `ProbeFailed`, not errors.
+- Files changed: `src/lib.rs`, `src/tools.rs`.
+- Tests executed: `cargo test --workspace` — 68 tests.
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  absolute/PATH resolution, missing tool, available version parse and non-zero
+  probe failure.
+- Remaining issues: `version_unsupported` state exists in the enum but no
+  adapter has a compatibility policy yet — set per adapter in later tasks.

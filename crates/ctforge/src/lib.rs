@@ -10,5 +10,6 @@ pub mod exit;
 pub mod logging;
 pub mod runtime;
 pub mod storage;
+pub mod tools;
 
 pub use domain::SCHEMA_VERSION;

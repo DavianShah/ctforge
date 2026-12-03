@@ -34,7 +34,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: args are passed literally; timeout, capture caps, cancellation, exit status and logs work.
 - [x] **T022** Implement structured logging and JSON output separation.
   - Acceptance: JSON stdout stays parseable; logs go to stderr/files.
-- [ ] **T023** Implement tool executable resolver and version probe abstraction.
+- [x] **T023** Implement tool executable resolver and version probe abstraction.
   - Acceptance: available/missing/misconfigured/version-unsupported states distinguished.
 - [ ] **T024** Add fake-process integration test harness.
   - Acceptance: no test requires a real external analyzer.
