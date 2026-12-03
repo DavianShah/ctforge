@@ -20,6 +20,7 @@ Read `README.md` and `AGENTS.md` first. This index describes which document gove
 | Decisions and tradeoffs | `14-architecture-decisions.md` | Append; do not rewrite history silently |
 | Completion criteria | `15-definition-of-done.md` | Required for PR/release |
 | Terminology | `16-glossary.md` | Use terms consistently |
+| Performance baseline | `performance-baseline.md` | Measured local results; no invented claims |
 
 ## Conflict resolution
 

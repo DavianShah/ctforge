@@ -721,3 +721,18 @@ Network access is available in this environment; `Cargo.lock` is committed.
   come from adapter stdout observation, not structured ELF symbol extraction.
   Ghidra step not yet in the profile (T055 adapter + T056 script exist; a run
   profile wiring them is future work).
+
+## T072 — Performance baseline
+
+- Status: complete
+- Implementation: measured the release binary locally and recorded real numbers
+  in `docs/performance-baseline.md` (no invented claims): ~3.6 MiB binary,
+  negligible startup, ~0.01s for 10 MiB intake, ~0.13s for 100 MiB at ~4 MiB
+  peak RSS. Peak RSS staying flat proves streaming hash + bounded header reads.
+  Indexed the doc.
+- Files changed: `docs/performance-baseline.md`, `docs/00-document-index.md`,
+  `docs/11-implementation-tasks.md`.
+- Tests executed: `cargo build --release`; manual `/usr/bin/time` measurements.
+- Verification: numbers captured from the built binary in this environment.
+- Remaining issues: scheduler O(tasks²) readiness and large-output memory ceilings
+  not measured (MVP DAGs small); re-measure before optimizing.
