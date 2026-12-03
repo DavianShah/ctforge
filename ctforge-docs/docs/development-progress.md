@@ -444,3 +444,20 @@ Network access is available in this environment; `Cargo.lock` is committed.
   `from_le_bytes` only; `elf::parse_elf_facts` is endian-correct. A later
   refactor should route signature ELF detection through `parse_elf_facts` so
   big-endian ELF is reported correctly. Noted for T051+ when facts are surfaced.
+
+## T051 — `strings` adapter
+
+- Status: complete
+- Implementation: `adapters::strings::StringsAdapter` (static, `bin.strings`)
+  plans `strings -n <min> -- <path>` (argument vector, path after `--` so
+  leading-dash/space paths are safe) and parses non-empty lines, capped at
+  `MAX_LINES` (20k) with an explicit truncation marker. Non-zero exit / timeout
+  yield a limitation and no value; raw output is always retained. Docs state
+  strings are leads, not program logic.
+- Files changed: `src/adapters/{mod,strings}.rs`.
+- Tests executed: `cargo test --workspace` — 128 tests (+4 strings).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  argument-vector shape, line parsing, non-zero-exit raw retention and line-cap
+  truncation.
+- Remaining issues: line cap is a fixed constant; make it configurable when a
+  config system exists.

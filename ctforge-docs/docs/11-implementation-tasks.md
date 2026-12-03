@@ -69,7 +69,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 
 - [x] **T050** Implement ELF fingerprint facts and architecture metadata.
   - Acceptance: test fixtures cover 32/64-bit, endianness, invalid/truncated ELF.
-- [ ] **T051** Add `strings` adapter.
+- [x] **T051** Add `strings` adapter.
   - Acceptance: bounded output, path-with-spaces, non-zero and parser errors covered.
 - [ ] **T052** Add `readelf` adapter for headers/sections/symbols.
   - Acceptance: supported versions tested; raw output preserved.
