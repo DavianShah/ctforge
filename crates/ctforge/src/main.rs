@@ -1,10 +1,27 @@
 //! CTFORGE binary entry point.
 
-use ctforge::SCHEMA_VERSION;
+use clap::Parser;
+use std::process::ExitCode as ProcExit;
 
-fn main() {
-    println!(
-        "ctforge {} (schema {SCHEMA_VERSION})",
-        env!("CARGO_PKG_VERSION")
-    );
+use ctforge::app;
+use ctforge::cli::Cli;
+use ctforge::exit;
+
+fn main() -> ProcExit {
+    let cli = Cli::parse();
+
+    match app::run(&cli) {
+        Ok(output) => {
+            println!("{}", output.text);
+            if output.ok {
+                ProcExit::from(exit::ExitCode::Success.as_i32() as u8)
+            } else {
+                ProcExit::from(exit::ExitCode::General.as_i32() as u8)
+            }
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ProcExit::from(exit::for_error(&err).as_i32() as u8)
+        }
+    }
 }

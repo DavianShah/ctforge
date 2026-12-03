@@ -21,6 +21,9 @@ uuid.workspace = true
 thiserror.workspace = true
 time.workspace = true
 sha2.workspace = true
+clap.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+assert_cmd.workspace = true
+predicates.workspace = true

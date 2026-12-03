@@ -1,0 +1,301 @@
+//! Application use-case dispatch.
+//!
+//! Maps CLI commands to storage use cases. Presentation stays in `cli`; this
+//! layer owns control flow and returns typed results the CLI renders.
+
+use std::path::PathBuf;
+
+use crate::cli::{ArtifactCommand, ChallengeCommand, Cli, Command};
+use crate::domain::{ChallengeId, DomainError};
+use crate::storage::{self, StorageError};
+
+/// Outcome of running a command: text to show and whether JSON was requested.
+#[derive(Debug)]
+pub struct CommandOutput {
+    pub ok: bool,
+    /// Rendered text for stdout (human or JSON).
+    pub text: String,
+}
+
+/// Run a parsed CLI invocation.
+pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
+    match &cli.command {
+        Command::Init { path, name } => init(path.clone(), name.clone()),
+        Command::Challenge { command } => match command {
+            ChallengeCommand::Add { path, name } => challenge_add(cli, path.clone(), name.clone()),
+            ChallengeCommand::List => challenge_list(cli),
+            ChallengeCommand::Show {
+                challenge_id_or_name,
+            } => challenge_show(cli, challenge_id_or_name.clone()),
+            ChallengeCommand::Remove { .. } => Err(AppError::NotImplemented("challenge remove")),
+        },
+        Command::Artifact { command } => match command {
+            ArtifactCommand::List { challenge } => artifact_list(cli, challenge.as_deref()),
+            ArtifactCommand::Show { artifact_id } => artifact_show(cli, artifact_id.clone()),
+            ArtifactCommand::Verify { artifact_id } => artifact_verify(cli, artifact_id.clone()),
+        },
+        _ => Err(AppError::NotImplemented("command")),
+    }
+}
+
+fn init(path: PathBuf, name: Option<String>) -> Result<CommandOutput, AppError> {
+    let name = name.unwrap_or_else(|| {
+        path.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "workspace".to_string())
+    });
+    let ws = storage::init(&path, name)?;
+    Ok(CommandOutput {
+        ok: true,
+        text: format!(
+            "Initialized workspace at {} (id {})",
+            ws.root().display(),
+            ws.id()
+        ),
+    })
+}
+
+fn open_workspace(cli: &Cli) -> Result<storage::Workspace, AppError> {
+    let root = cli.workspace.clone().unwrap_or_else(|| PathBuf::from("."));
+    Ok(storage::Workspace::open(&root)?)
+}
+
+fn challenge_add(
+    cli: &Cli,
+    path: PathBuf,
+    name: Option<String>,
+) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let name = name.unwrap_or_else(|| {
+        path.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "challenge".to_string())
+    });
+    let outcome = storage::add_challenge(&ws, &path, name)?;
+    if cli.json {
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
+                "challenge_id": outcome.challenge.challenge_id.to_string(),
+                "artifact_id": outcome.artifact.artifact_id.to_string(),
+                "sha256": outcome.artifact.sha256,
+                "size_bytes": outcome.artifact.size_bytes,
+            }))?,
+        })
+    } else {
+        Ok(CommandOutput {
+            ok: true,
+            text: format!(
+                "Added challenge {} (artifact {}, sha256 {})",
+                outcome.challenge.challenge_id,
+                outcome.artifact.artifact_id,
+                outcome.artifact.sha256
+            ),
+        })
+    }
+}
+
+fn challenge_list(cli: &Cli) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let challenges = storage::list_challenges(&ws)?;
+    if cli.json {
+        let rows: Vec<_> = challenges
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "challenge_id": c.challenge_id.to_string(),
+                    "name": c.name,
+                    "created_at": c.created_at.to_string(),
+                })
+            })
+            .collect();
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(
+                &serde_json::json!({ "ok": true, "challenges": rows }),
+            )?,
+        })
+    } else if challenges.is_empty() {
+        Ok(CommandOutput {
+            ok: true,
+            text: "No challenges yet.".into(),
+        })
+    } else {
+        let mut text = String::from("Challenges:\n");
+        for c in &challenges {
+            text.push_str(&format!("  {}  {}\n", c.challenge_id, c.name));
+        }
+        Ok(CommandOutput { ok: true, text })
+    }
+}
+
+fn challenge_show(cli: &Cli, id_or_name: String) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let idx = resolve_challenge(&ws, &id_or_name)?;
+    let Some(c) = idx.challenge else {
+        return Err(AppError::Storage(StorageError::InvalidPath(
+            "challenge record missing".into(),
+        )));
+    };
+    if cli.json {
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
+                "challenge": c,
+                "artifacts": idx.artifacts,
+            }))?,
+        })
+    } else {
+        let mut text = format!("Challenge: {} ({})\n", c.name, c.challenge_id);
+        text.push_str(&format!("Artifacts: {}\n", idx.artifacts.len()));
+        for a in &idx.artifacts {
+            text.push_str(&format!(
+                "  {}  {}  sha256:{}  {} bytes\n",
+                a.artifact_id, a.original_name, a.sha256, a.size_bytes
+            ));
+        }
+        Ok(CommandOutput { ok: true, text })
+    }
+}
+
+fn artifact_list(cli: &Cli, challenge: Option<&str>) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let mut all = Vec::new();
+    if let Some(ch) = challenge {
+        let id = find_challenge_id(&ws, ch)?;
+        all = storage::list_artifacts(&ws, id)?;
+    } else {
+        for c in storage::list_challenges(&ws)? {
+            all.extend(storage::list_artifacts(&ws, c.challenge_id)?);
+        }
+    }
+    if cli.json {
+        let rows: Vec<_> = all
+            .iter()
+            .map(|a| serde_json::json!({ "artifact_id": a.artifact_id.to_string(), "name": a.original_name, "sha256": a.sha256 }))
+            .collect();
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(
+                &serde_json::json!({ "ok": true, "artifacts": rows }),
+            )?,
+        })
+    } else if all.is_empty() {
+        Ok(CommandOutput {
+            ok: true,
+            text: "No artifacts.".into(),
+        })
+    } else {
+        let mut text = String::from("Artifacts:\n");
+        for a in &all {
+            text.push_str(&format!(
+                "  {}  {}  sha256:{}\n",
+                a.artifact_id, a.original_name, a.sha256
+            ));
+        }
+        Ok(CommandOutput { ok: true, text })
+    }
+}
+
+fn artifact_show(cli: &Cli, artifact_id: String) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let id = parse_artifact_id(&artifact_id)?;
+    let a = storage::show_artifact(&ws, id)?;
+    if cli.json {
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&serde_json::json!({ "ok": true, "artifact": a }))?,
+        })
+    } else {
+        Ok(CommandOutput {
+            ok: true,
+            text: format!(
+                "Artifact: {} ({})\nsha256: {}\nsize: {} bytes\npath: {}",
+                a.original_name, a.artifact_id, a.sha256, a.size_bytes, a.relative_path
+            ),
+        })
+    }
+}
+
+fn artifact_verify(cli: &Cli, artifact_id: String) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let id = parse_artifact_id(&artifact_id)?;
+    let a = storage::show_artifact(&ws, id)?;
+    let outcome = storage::verify_artifact(&ws, &a)?;
+    if cli.json {
+        Ok(CommandOutput {
+            ok: outcome.matches,
+            text: serde_json::to_string_pretty(&serde_json::json!({
+                "ok": outcome.matches,
+                "artifact_id": outcome.artifact_id.to_string(),
+                "recorded_sha256": outcome.recorded_sha256,
+                "actual_sha256": outcome.actual_sha256,
+                "matches": outcome.matches,
+            }))?,
+        })
+    } else if outcome.matches {
+        Ok(CommandOutput {
+            ok: true,
+            text: format!("OK: {} matches recorded hash", outcome.artifact_id),
+        })
+    } else {
+        Ok(CommandOutput {
+            ok: false,
+            text: format!(
+                "MISMATCH: {} recorded {} but actual {}",
+                outcome.artifact_id, outcome.recorded_sha256, outcome.actual_sha256
+            ),
+        })
+    }
+}
+
+fn resolve_challenge(
+    ws: &storage::Workspace,
+    id_or_name: &str,
+) -> Result<storage::ChallengeIndex, AppError> {
+    if let Ok(id) = ChallengeId::parse(id_or_name) {
+        return Ok(storage::open_challenge(ws, id)?);
+    }
+    let id = find_challenge_id(ws, id_or_name)?;
+    Ok(storage::open_challenge(ws, id)?)
+}
+
+fn find_challenge_id(ws: &storage::Workspace, id_or_name: &str) -> Result<ChallengeId, AppError> {
+    if let Ok(id) = ChallengeId::parse(id_or_name) {
+        return Ok(id);
+    }
+    let matches: Vec<_> = storage::list_challenges(ws)?
+        .into_iter()
+        .filter(|c| c.name == id_or_name)
+        .collect();
+    match matches.len() {
+        1 => Ok(matches[0].challenge_id),
+        0 => Err(AppError::ChallengeNotFoundByName(id_or_name.to_string())),
+        _ => Err(AppError::Storage(StorageError::InvalidPath(format!(
+            "multiple challenges named {id_or_name}"
+        )))),
+    }
+}
+
+fn parse_artifact_id(s: &str) -> Result<crate::domain::ArtifactId, AppError> {
+    crate::domain::ArtifactId::parse(s).map_err(AppError::Domain)
+}
+
+/// Typed application errors, mapped to exit codes by the binary.
+#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("{0}")]
+    Storage(#[from] StorageError),
+    #[error("{0}")]
+    Domain(#[from] DomainError),
+    #[error("{0}")]
+    Json(#[from] serde_json::Error),
+    #[error("{0} is not implemented yet")]
+    NotImplemented(&'static str),
+    #[error("workspace not found or not initialized")]
+    WorkspaceMissing,
+    #[error("no challenge named {0}")]
+    ChallengeNotFoundByName(String),
+}

@@ -157,3 +157,22 @@ Network access is available in this environment; `Cargo.lock` is committed.
   integration tests cover verify-clean, hash-mismatch, truncation, list/show,
   typed not-found and missing-file errors.
 - Remaining issues: none.
+
+## T020 — Clap command tree and exit codes
+
+- Status: complete
+- Implementation: `cli` declares the full documented command tree and global
+  options (`-w/--workspace`, `-v`, `-q`, `--json`, `--no-color`). `app` dispatches
+  implemented commands (init, challenge add/list/show, artifact list/show/verify)
+  to storage use cases; unbacked commands return typed `NotImplemented` (exit 2)
+  so no command pretends to work. `exit` maps errors to the documented codes
+  (0 ok, 1 general, 2 usage, 3 workspace). `main` wires parse → run → exit code;
+  JSON mode writes valid JSON to stdout only, errors to stderr.
+- Files changed: `Cargo.toml`, `crates/ctforge/Cargo.toml`, `src/{lib,main,cli,app,exit}.rs`,
+  `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 52 tests (31 unit + 21 integration).
+- Verification: fmt / clippy `-D warnings` / check / test all exit 0. Clap
+  `debug_assert` passes. E2E tests cover help/version, usage exit 2, init→add→list,
+  valid JSON stdout, workspace-missing exit 3, unimplemented exit 2.
+- Remaining issues: `app.rs` JSON rendering is hand-assembled `serde_json::json!`;
+  acceptable for MVP, revisit if output surface grows.

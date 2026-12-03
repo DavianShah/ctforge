@@ -1,0 +1,214 @@
+//! Clap command tree and global output conventions (`04-cli-specification.md`).
+//!
+//! The full documented tree is declared here so `--help` and exit codes match
+//! the spec, but only commands backed by implemented behavior are runnable.
+//! Unimplemented commands return `AppError::NotImplemented` rather than
+//! pretending to work.
+
+use clap::{Parser, Subcommand};
+
+/// Global options available on every command.
+#[derive(Debug, Parser)]
+#[command(
+    name = "ctforge",
+    version,
+    about = "AI-free, local-first CTF reconnaissance orchestrator",
+    after_help = "See https://github.com/DavianShah/ctforge for documentation."
+)]
+pub struct Cli {
+    /// Override workspace discovery.
+    #[arg(short, long, global = true)]
+    pub workspace: Option<std::path::PathBuf>,
+
+    /// Verbose logs to stderr.
+    #[arg(short, long, global = true)]
+    pub verbose: bool,
+
+    /// Suppress nonessential human output.
+    #[arg(short, long, global = true)]
+    pub quiet: bool,
+
+    /// Machine-readable JSON on stdout.
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// Disable terminal colors.
+    #[arg(long, global = true)]
+    pub no_color: bool,
+
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Create a workspace at the given path.
+    Init {
+        path: std::path::PathBuf,
+        #[arg(short, long)]
+        name: Option<String>,
+    },
+    /// Show workspace status.
+    Status,
+    Challenge {
+        #[command(subcommand)]
+        command: ChallengeCommand,
+    },
+    Artifact {
+        #[command(subcommand)]
+        command: ArtifactCommand,
+    },
+    /// Static fingerprinting of an input (not yet implemented).
+    Inspect {
+        path_or_id: String,
+        #[arg(long)]
+        deep: bool,
+    },
+    Tools {
+        #[command(subcommand)]
+        command: ToolsCommand,
+    },
+    /// Produce a deterministic workflow plan (not yet implemented).
+    Plan {
+        challenge: String,
+        #[arg(short, long)]
+        profile: Option<String>,
+        #[arg(short, long)]
+        format: Option<String>,
+    },
+    /// Run a workflow profile (not yet implemented).
+    Run {
+        challenge: String,
+        #[arg(short, long)]
+        profile: Option<String>,
+        #[arg(short, long)]
+        jobs: Option<usize>,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        yes: bool,
+    },
+    Findings {
+        #[command(subcommand)]
+        command: FindingsCommand,
+    },
+    /// Render a report from persisted records (not yet implemented).
+    Report {
+        challenge: String,
+        #[arg(short, long)]
+        format: Option<String>,
+        #[arg(short, long)]
+        output: Option<std::path::PathBuf>,
+    },
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
+    },
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ChallengeCommand {
+    Add {
+        path: std::path::PathBuf,
+        #[arg(short, long)]
+        name: Option<String>,
+    },
+    List,
+    Show {
+        challenge_id_or_name: String,
+    },
+    Remove {
+        challenge_id: String,
+        #[arg(long)]
+        purge: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ArtifactCommand {
+    List { challenge: Option<String> },
+    Show { artifact_id: String },
+    Verify { artifact_id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ToolsCommand {
+    List,
+    Check {
+        #[arg(long)]
+        category: Option<String>,
+    },
+    Info {
+        tool_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FindingsCommand {
+    List {
+        challenge: Option<String>,
+        #[arg(long)]
+        severity: Option<String>,
+    },
+    Show {
+        finding_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CacheCommand {
+    Stats,
+    Clear {
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    Show,
+    Validate,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_parses_and_has_valid_metadata() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn global_options_are_present() {
+        let cli =
+            Cli::try_parse_from(["ctforge", "--json", "-v", "init", "/tmp/ws", "--name", "X"])
+                .unwrap();
+        assert!(cli.json);
+        assert!(cli.verbose);
+        assert_eq!(cli.workspace, None);
+        let Command::Init { path, name } = &cli.command else {
+            panic!("expected init");
+        };
+        assert_eq!(path, &std::path::PathBuf::from("/tmp/ws"));
+        assert_eq!(name.as_deref(), Some("X"));
+    }
+
+    #[test]
+    fn challenge_and_artifact_subcommands_parse() {
+        let a =
+            Cli::try_parse_from(["ctforge", "challenge", "add", "file.bin", "-n", "N"]).unwrap();
+        assert!(matches!(a.command, Command::Challenge { .. }));
+
+        let b = Cli::try_parse_from(["ctforge", "artifact", "verify", "abc"]).unwrap();
+        assert!(matches!(b.command, Command::Artifact { .. }));
+
+        let c = Cli::try_parse_from(["ctforge", "run", "ch", "--dry-run"]).unwrap();
+        assert!(matches!(c.command, Command::Run { dry_run: true, .. }));
+    }
+}

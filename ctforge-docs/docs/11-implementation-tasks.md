@@ -28,7 +28,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 
 ## Phase 2 — CLI and process runtime
 
-- [ ] **T020** Define Clap command tree and global output conventions.
+- [x] **T020** Define Clap command tree and global output conventions.
   - Acceptance: help text, invalid input and exit codes match CLI spec.
 - [ ] **T021** Implement central process supervisor.
   - Acceptance: args are passed literally; timeout, capture caps, cancellation, exit status and logs work.
