@@ -612,3 +612,21 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Remaining issues: `run.json` persistence format for task results is provisional
   until the run-execution path writes it; `collect_execution_failures` tolerates
   its absence (empty list). Formal JSON Schema generation is a later concern.
+
+## T062 — Terminal-output sanitization
+
+- Status: complete
+- Implementation: `sanitize::sanitize_terminal` strips ANSI CSI/OSC/two-char
+  escape sequences and C0/C1/DEL control characters while preserving `\n`/`\t`.
+  Applied at the terminal rendering boundary in `main`: human output and error
+  messages are sanitized; `--json` stdout is left as-is (JSON escaping handles
+  content and must stay valid). Raw logs on disk remain untouched.
+- Files changed: `src/lib.rs`, `src/{sanitize,main}.rs`, `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 172 tests (+6 unit, +2 CLI).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Unit tests cover
+  color, clear/cursor, OSC title, preserved newline/tab, embedded controls and
+  log-injection. E2E proves a hostile filename's ESC is neutralized on the
+  terminal (delivered via `challenge show`, since the challenge *name* is already
+  control-rejected at the boundary) and that JSON mode stays valid JSON.
+- Remaining issues: excerpt capping already enforced in the findings domain
+  (4096 chars) and report renderers; sanitization is terminal-only by design.

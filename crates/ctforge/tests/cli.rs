@@ -390,6 +390,51 @@ fn report_json_is_versioned_and_valid() {
 }
 
 #[test]
+fn terminal_output_is_sanitized_in_human_mode() {
+    // The challenge name is control-checked at the boundary, but a filename with
+    // an ANSI escape reaches the artifact listing; the terminal renderer must
+    // neutralize it.
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let src = base.path().join("a.bin");
+    std::fs::write(&src, b"data").unwrap();
+    let hostile = base.path().join("\u{1b}[31mevil.bin");
+    std::fs::write(&hostile, b"data").unwrap();
+    let _ = ctforge::storage::add_challenge(&ws, &hostile, "ok").unwrap();
+
+    let out = ctforge()
+        .args(["-w"])
+        .arg(ws.root())
+        .args(["challenge", "show", "ok"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8_lossy(&out);
+    assert!(
+        !text.contains('\u{1b}'),
+        "ANSI escape reached terminal: {text:?}"
+    );
+}
+
+#[test]
+fn json_mode_keeps_valid_json_not_sanitized_to_text() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let out = ctforge()
+        .args(["--json", "-w"])
+        .arg(ws.root())
+        .args(["challenge", "list"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    serde_json::from_slice::<serde_json::Value>(&out).expect("stdout must stay JSON");
+}
+
+#[test]
 fn unimplemented_command_exits_2() {
     // `cache` has no behavior yet; it must exit 2 (usage), not pretend success.
     ctforge().args(["cache", "stats"]).assert().code(2);

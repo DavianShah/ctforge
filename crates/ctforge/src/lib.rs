@@ -12,6 +12,7 @@ pub mod fingerprint;
 pub mod logging;
 pub mod reporting;
 pub mod runtime;
+pub mod sanitize;
 pub mod storage;
 pub mod tools;
 pub mod workflow;

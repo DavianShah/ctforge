@@ -90,7 +90,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: report generation does not execute tools.
 - [x] **T061** Implement versioned JSON report.
   - Acceptance: JSON validates against fixture/schema and includes execution failures.
-- [ ] **T062** Add terminal-output sanitization and safe excerpts.
+- [x] **T062** Add terminal-output sanitization and safe excerpts.
   - Acceptance: escape-sequence/log-injection tests pass.
 - [ ] **T063** Add workspace recovery and corruption diagnostics.
   - Acceptance: partial run after interruption remains inspectable.

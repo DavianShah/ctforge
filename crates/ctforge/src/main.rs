@@ -13,7 +13,13 @@ fn main() -> ProcExit {
 
     match app::run(&cli) {
         Ok(output) => {
-            println!("{}", output.text);
+            if cli.json {
+                // JSON stdout is valid JSON only; its escaping handles content.
+                println!("{}", output.text);
+            } else {
+                // Human terminal output: sanitize untrusted tool-derived text.
+                println!("{}", ctforge::sanitize::sanitize_terminal(&output.text));
+            }
             if output.ok {
                 ProcExit::from(exit::ExitCode::Success.as_i32() as u8)
             } else {
@@ -21,7 +27,10 @@ fn main() -> ProcExit {
             }
         }
         Err(err) => {
-            eprintln!("error: {err}");
+            eprintln!(
+                "error: {}",
+                ctforge::sanitize::sanitize_terminal(&err.to_string())
+            );
             ProcExit::from(exit::for_error(&err).as_i32() as u8)
         }
     }
