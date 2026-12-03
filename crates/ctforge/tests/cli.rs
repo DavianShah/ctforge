@@ -460,6 +460,43 @@ fn status_reports_healthy_and_corrupt() {
 }
 
 #[test]
+fn run_executes_static_workflow_without_running_binary() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    // A synthetic ELF64 header. If this were executed it would segfault/no-op —
+    // the run must treat it as data only.
+    let mut elf = vec![0u8; 64];
+    elf[0..4].copy_from_slice(b"\x7fELF");
+    elf[4] = 2;
+    elf[5] = 1;
+    elf[6] = 1;
+    elf[16] = 3;
+    elf[18] = 0x3e;
+    elf.extend_from_slice(b"flag{synthetic}\n");
+    let src = base.path().join("synth.elf");
+    std::fs::write(&src, &elf).unwrap();
+    let added = ctforge::storage::add_challenge(&ws, &src, "Synth").unwrap();
+
+    let out = ctforge()
+        .args(["-w"])
+        .arg(ws.root())
+        .args(["run", &added.challenge.challenge_id.to_string()])
+        .args(["--profile", "reverse.elf-triage"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.contains("identify"), "{text}");
+    // Persisted run records exist.
+    let runs = ws.root().join("runs");
+    assert!(runs.is_dir());
+    assert!(runs.read_dir().unwrap().next().is_some());
+}
+
+#[test]
 fn unimplemented_command_exits_2() {
     // `tools` has no behavior yet; it must exit 2 (usage), not pretend success.
     ctforge().args(["tools", "list"]).assert().code(2);

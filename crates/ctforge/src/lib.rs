@@ -13,6 +13,7 @@ pub mod exit;
 pub mod fingerprint;
 pub mod logging;
 pub mod reporting;
+pub mod run;
 pub mod runtime;
 pub mod sanitize;
 pub mod storage;

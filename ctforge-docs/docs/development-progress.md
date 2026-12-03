@@ -697,3 +697,27 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Remaining issues: this is a static/code review, not a third-party audit.
   `cargo audit` was not run (network advisory DB); recommend it in release CI.
   A full threat-model exercise is a future task.
+
+## T071 — End-to-end static ELF workflow
+
+- Status: complete
+- Implementation: `run::run_static_workflow` plans → schedules → persists the
+  ELF triage workflow with real adapters through the central runner.
+  `RealExecutor` (TaskExecutor) plans each task, runs it `static_only`, writes
+  `executions/<task>/{stdout,stderr,execution}.log/json`, and collects parsed
+  output. `create_findings` turns outputs into evidence-backed findings
+  (`ToolReported`, raw_ref to the log). `run.json` records status/tasks; a
+  missing optional tool degrades to `skipped_tool_missing` and the run still
+  completes. Wired `ctforge run <challenge> [--profile]` via a per-command
+  current-thread tokio runtime.
+- Files changed: `src/{lib,app/mod,run}.rs`, `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 190 tests (+2 run, +1 CLI).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests assert
+  `identify` succeeds, run.json + execution logs persist, findings are
+  evidence-backed, optional-tool absence degrades gracefully, and the E2E CLI
+  run treats the ELF as data (never executes it). Also verified manually via the
+  real binary against `/tmp/synth.elf` (plan + run).
+- Remaining issues: run is new-run-only per `06-user-workflows.md` §8; findings
+  come from adapter stdout observation, not structured ELF symbol extraction.
+  Ghidra step not yet in the profile (T055 adapter + T056 script exist; a run
+  profile wiring them is future work).

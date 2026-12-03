@@ -62,6 +62,13 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
             crate::cli::CacheCommand::Stats => cache_stats(cli),
             crate::cli::CacheCommand::Clear { dry_run } => cache_clear(cli, *dry_run),
         },
+        Command::Run {
+            challenge,
+            profile: _,
+            jobs: _,
+            dry_run: false,
+            yes: _,
+        } => run_workflow(cli, challenge),
         Command::Findings { command } => match command {
             crate::cli::FindingsCommand::List {
                 challenge: _,
@@ -334,6 +341,53 @@ fn render_facts(cli: &Cli, label: &str, facts: FileFacts) -> Result<CommandOutpu
                 "Target: {}\nSHA-256: {}\nSize: {} bytes\nFormat: {:?}\nDetection: {:?}\nNo challenge binary was executed.",
                 label, facts.sha256, facts.size_bytes, facts.format, facts.detection_quality
             ),
+        })
+    }
+}
+
+/// Execute a workflow profile for a challenge.
+fn run_workflow(cli: &Cli, challenge: &str) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let idx = resolve_challenge(&ws, challenge)?;
+    let Some(c) = idx.challenge else {
+        return Err(AppError::Storage(StorageError::InvalidPath(
+            "challenge record missing".into(),
+        )));
+    };
+
+    // A small single-thread runtime just for this command keeps the CLI simple
+    // while still using the async scheduler/runner.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| AppError::Storage(StorageError::InvalidPath(format!("runtime: {e}"))))?;
+
+    let outcome = rt.block_on(crate::run::run_static_workflow(&ws, c.challenge_id))?;
+
+    if cli.json {
+        let payload = serde_json::json!({
+            "ok": outcome.summary.status == "completed",
+            "run_id": outcome.run_id.to_string(),
+            "status": outcome.summary.status,
+            "findings": outcome.findings,
+            "tasks": outcome.summary.tasks,
+        });
+        Ok(CommandOutput {
+            ok: outcome.summary.status == "completed",
+            text: serde_json::to_string_pretty(&payload)?,
+        })
+    } else {
+        let mut text = format!(
+            "Run {}: {} ({})\n",
+            outcome.run_id, outcome.summary.workflow_id, outcome.summary.status
+        );
+        for t in &outcome.summary.tasks {
+            text.push_str(&format!("  {} [{}]: {}\n", t.key, t.adapter_id, t.status));
+        }
+        text.push_str(&format!("Findings: {}\n", outcome.findings));
+        Ok(CommandOutput {
+            ok: outcome.summary.status == "completed",
+            text,
         })
     }
 }

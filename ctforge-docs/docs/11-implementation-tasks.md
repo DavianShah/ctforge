@@ -102,7 +102,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 ## Phase 7 — MVP release
 
 - [ ] **T070** Complete clean Linux installation/build documentation.
-- [ ] **T071** Run end-to-end workflow against synthetic ELF fixture.
+- [x] **T071** Run end-to-end workflow against synthetic ELF fixture.
 - [ ] **T072** Record baseline performance and resource behavior.
 - [ ] **T073** Tag first MVP release after Definition of Done passes.
 
