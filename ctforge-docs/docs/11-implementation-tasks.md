@@ -96,7 +96,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: partial run after interruption remains inspectable.
 - [x] **T064** Add cache only for deterministic static adapters.
   - Acceptance: complete cache key invalidates on file/tool/parser/config changes.
-- [ ] **T065** Conduct security review and release checklist.
+- [x] **T065** Conduct security review and release checklist.
   - Acceptance: all P0 security gates pass.
 
 ## Phase 7 — MVP release

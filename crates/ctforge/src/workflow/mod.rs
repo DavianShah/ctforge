@@ -153,9 +153,10 @@ fn topological_order(tasks: &BTreeMap<String, TaskDef>) -> Result<Vec<String>, W
         ready.remove(&next);
         order.push(next.clone());
         for (key, task) in tasks {
-            if task.depends_on.iter().any(|d| d == &next) {
-                let d = indegree.get_mut(key).unwrap();
-                *d -= 1;
+            if task.depends_on.iter().any(|d| d == &next)
+                && let Some(d) = indegree.get_mut(key)
+            {
+                *d = d.saturating_sub(1);
                 if *d == 0 {
                     ready.insert(key.clone());
                 }

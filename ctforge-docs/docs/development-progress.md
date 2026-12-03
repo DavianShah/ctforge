@@ -668,3 +668,32 @@ Network access is available in this environment; `Cargo.lock` is committed.
   store/lookup, miss on different key, and dry-run clear.
 - Remaining issues: nothing yet consumes the cache (no run-execution path calls
   lookup/store); the API is ready for it. Negative caching is intentionally absent.
+
+## T065 — Security review and release checklist
+
+- Status: complete (MVP-scope review)
+- Review performed (P0 gates from `08-security-model.md` §12):
+  - **No shell interpolation**: production code has zero `sh -c`/`bash -c`/
+    command-string sites. All `/bin/sh` occurrences are test fixtures inside the
+    supervisor tests (which prove argument-vector semantics).
+  - **Single spawn point**: exactly one `Command::new`/`.spawn(` — the central
+    `runtime::ProcessRunner`. No adapter spawns directly.
+  - **No implicit network/telemetry/AI**: no network, HTTP, telemetry, or AI
+    crates in `Cargo.lock`; no such code in `src/`.
+  - **Environment**: `env_clear()` + explicit `envs(...)`; no inheritance.
+  - **Timeouts/caps**: every invocation carries a timeout and stdout/stderr byte
+    caps; the deadline kills the process group on Unix.
+  - **No challenge execution**: default analysis is static; dynamic/remote
+    require `ProcessRunner::with_authorization()` and are absent from profiles.
+  - **Path containment**: `resolve_within` rejects traversal and symlink escapes.
+  - **Untrusted output**: terminal output sanitized; findings excerpts capped;
+    Markdown escaped.
+  - **No panics on expected input**: production `unwrap` audit found one
+    logically-infallible `get_mut` in topological sort; replaced with a safe
+    `if let` (this commit).
+- Files changed: `src/workflow/mod.rs`.
+- Tests executed: `cargo test --workspace` — 187 tests.
+- Verification: fmt / clippy `-D warnings` / check / test exit 0.
+- Remaining issues: this is a static/code review, not a third-party audit.
+  `cargo audit` was not run (network advisory DB); recommend it in release CI.
+  A full threat-model exercise is a future task.
