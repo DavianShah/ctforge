@@ -37,4 +37,28 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Verification: all four gates exit 0. `cargo run` prints `ctforge 0.1.0`.
 - Remaining issues: none.
 
+## T002 — CI quality commands
+
+- Status: complete
+- Implementation: Added GitHub Actions workflow running fmt / clippy / check / test
+  on every push and PR. Uses `dtolnay/rust-toolchain@stable` (honoring
+  `rust-toolchain.toml`) and `Swatinem/rust-cache`. No external analyzer needed.
+- Files changed: `.github/workflows/ci.yml`.
+- Tests executed: local gates re-run (see below); CI workflow itself runs on push.
+- Verification: `cargo fmt --all -- --check`, `cargo check --workspace`,
+  `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`
+  all exit 0.
+- Remaining issues: CI result observable only after push to GitHub.
+
+## T003 — Root agent entry points
+
+- Status: complete
+- Implementation: Added root `AGENTS.md` (authoritative pointer to
+  `ctforge-docs/AGENTS.md` + constraints + gates) and root `README.md` (build
+  instructions, doc links). Package docs, index and cross-links already existed.
+- Files changed: `AGENTS.md`, `README.md`, `docs/11-implementation-tasks.md`.
+- Tests executed: verified every linked path resolves on disk.
+- Verification: `ls` confirmed each documented entry point exists.
+- Remaining issues: none.
+
 ---

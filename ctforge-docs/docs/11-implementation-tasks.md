@@ -8,9 +8,9 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: repo structure and constraints documented; no existing user code overwritten.
 - [x] **T001** Create Cargo workspace using Rust 2024 edition and stable toolchain.
   - Acceptance: `cargo check --workspace` passes on supported Linux.
-- [ ] **T002** Add CI/local quality commands for fmt, check, test, clippy.
+- [x] **T002** Add CI/local quality commands for fmt, check, test, clippy.
   - Acceptance: CI runs on a clean checkout without challenge-specific external tools.
-- [ ] **T003** Add root `AGENTS.md`, documentation index and package documentation.
+- [x] **T003** Add root `AGENTS.md`, documentation index and package documentation.
   - Acceptance: coding agent entry points are clear and docs cross-links resolve.
 
 ## Phase 1 — Domain and workspace foundation
