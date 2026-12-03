@@ -539,3 +539,25 @@ Network access is available in this environment; `Cargo.lock` is committed.
   so it is total; a real run requires the executable to resolve. The JSON export
   post-script (T056) and its parse are separate. Running analysis is gated behind
   an explicit configured path and is not in the default profile.
+
+## T056 — Ghidra post-script and export schema
+
+- Status: complete
+- Implementation: `scripts/ghidra/ctforge_export.py` (PyGhidra) takes output
+  path + schema version and writes a versioned JSON document (program name, image
+  base, language, compiler, functions, exported symbols) with caps on function/
+  export counts; no network/shell calls. Rust schema `adapters::ghidra_export`
+  (`GhidraExport`/`GhidraFunction`/`GhidraExportedSymbol`) validates a committed
+  fixture (`tests/fixtures/ghidra_export_v1.json`); `ghidra_script` records the
+  script's SHA-256 and asserts the script contains no network/shell calls.
+- Files changed: `scripts/ghidra/ctforge_export.py`,
+  `src/adapters/{mod,ghidra_export,ghidra_script}.rs`,
+  `crates/ctforge/tests/fixtures/ghidra_export_v1.json`.
+- Tests executed: `cargo test --workspace` — 154 tests (+7 schema/script).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover the
+  committed fixture, version rejection, round-trip, optional field, script hash
+  and no-network/shell scan.
+- Remaining issues: the Python script is validated structurally (hash + static
+  scan) but not executed without Ghidra; a real Ghidra run is gated (T057). The
+  schema is validated in Rust; formal JSON Schema generation is a later release
+  concern per `schemas/README.md`.

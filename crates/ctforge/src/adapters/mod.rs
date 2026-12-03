@@ -8,6 +8,8 @@
 pub mod checksec;
 pub mod file;
 pub mod ghidra;
+pub mod ghidra_export;
+pub mod ghidra_script;
 pub mod readelf;
 pub mod strings;
 

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "program_name": "synthetic_fixture",
+  "image_base": "0x00400000",
+  "language": "x86:LE:64:default",
+  "compiler": "gcc",
+  "functions": [
+    {"name": "_start", "address": "00401000", "size": 32, "is_external": false, "is_thunk": false, "calling_convention": "unknown"},
+    {"name": "__libc_start_main", "address": "1000a000", "size": 0, "is_external": true, "is_thunk": false}
+  ],
+  "exports": [
+    {"name": "main", "address": "00401040"}
+  ]
+}
