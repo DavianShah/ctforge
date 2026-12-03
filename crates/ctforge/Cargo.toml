@@ -22,8 +22,13 @@ thiserror.workspace = true
 time.workspace = true
 sha2.workspace = true
 clap.workspace = true
+tokio.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 assert_cmd.workspace = true
 predicates.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "time", "sync", "io-util"] }

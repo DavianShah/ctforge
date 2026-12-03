@@ -176,3 +176,28 @@ Network access is available in this environment; `Cargo.lock` is committed.
   valid JSON stdout, workspace-missing exit 3, unimplemented exit 2.
 - Remaining issues: `app.rs` JSON rendering is hand-assembled `serde_json::json!`;
   acceptable for MVP, revisit if output surface grows.
+
+## T021 — Central process supervisor
+
+- Status: complete
+- Implementation: `runtime::ProcessRunner` executes an `InvocationSpec`
+  (program + `Vec<OsString>` args, cwd, explicit env, stdin=null, timeout,
+  stdout/stderr byte caps, execution class). Guarantees: argument vector only
+  (never a shell); `env_clear` + explicit env map; capped capture with
+  `*_truncated` flags; a wall-clock deadline races `child.wait()` and kills the
+  whole process group (`process_group(0)` + `kill(-pid, SIGKILL)`) on timeout;
+  exit code / signal / duration preserved. Dynamic/remote invocations are
+  refused unless the runner has authorization. Deps: tokio (narrow features),
+  libc (unix).
+- Files changed: `Cargo.toml`, `crates/ctforge/Cargo.toml`, `src/lib.rs`,
+  `src/runtime/{mod,spec,supervisor}.rs`.
+- Tests executed: `cargo test --workspace` — 60 tests.
+- Verification: fmt / clippy `-D warnings` / check / test all exit 0. Fixed a
+  real timeout bug caught by test: the deadline wrapped only `child.wait()`
+  while `join!`-ed pipe reads blocked until the child died, so a timeout never
+  fired. Now the whole wait races the deadline and pipe reads run as tasks
+  collected after the child is reaped. Regression tests cover literal-argument
+  shell-injection, truncation, timeout, missing program, authorization and
+  env-allowlist.
+- Remaining issues: descendant cleanup beyond the process group (e.g. a tool
+  that double-forks into a new session) is not guaranteed; documented ceiling.

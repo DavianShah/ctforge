@@ -30,7 +30,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 
 - [x] **T020** Define Clap command tree and global output conventions.
   - Acceptance: help text, invalid input and exit codes match CLI spec.
-- [ ] **T021** Implement central process supervisor.
+- [x] **T021** Implement central process supervisor.
   - Acceptance: args are passed literally; timeout, capture caps, cancellation, exit status and logs work.
 - [ ] **T022** Implement structured logging and JSON output separation.
   - Acceptance: JSON stdout stays parseable; logs go to stderr/files.
