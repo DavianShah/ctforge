@@ -306,5 +306,38 @@ fn findings_list_and_severity_filter() {
 
 #[test]
 fn unimplemented_command_exits_2() {
-    ctforge().args(["plan", "whatever"]).assert().code(2);
+    // `cache` has no behavior yet; it must exit 2 (usage), not pretend success.
+    ctforge().args(["cache", "stats"]).assert().code(2);
+}
+
+#[test]
+fn plan_lists_tasks_without_executing() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let src = base.path().join("a.bin");
+    std::fs::write(
+        &src,
+        b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x03\x00\x3e\x00",
+    )
+    .unwrap();
+    let added = ctforge::storage::add_challenge(&ws, &src, "A").unwrap();
+
+    let out = ctforge()
+        .args(["--json", "-w"])
+        .arg(ws.root())
+        .args(["plan", &added.challenge.challenge_id.to_string()])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["ok"], true);
+    let tasks = v["plan"]["tasks"].as_array().unwrap();
+    // identify + strings + elf_headers + checksec
+    assert!(tasks.len() >= 4);
+    // Args are arrays, never shell strings.
+    for t in tasks {
+        assert!(t["args"].is_array());
+    }
 }

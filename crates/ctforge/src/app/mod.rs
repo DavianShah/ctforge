@@ -41,6 +41,17 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
             path_or_id,
             deep: _,
         } => inspect(cli, path_or_id),
+        Command::Plan {
+            challenge,
+            profile,
+            format: _,
+        } => plan(cli, challenge, profile.as_deref()),
+        Command::Run {
+            challenge,
+            profile,
+            dry_run: true,
+            ..
+        } => plan(cli, challenge, profile.as_deref()),
         Command::Findings { command } => match command {
             crate::cli::FindingsCommand::List {
                 challenge: _,
@@ -54,7 +65,60 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
     }
 }
 
-/// Show a finding and its evidence.
+/// Produce a dry-run plan for a challenge under a profile.
+fn plan(cli: &Cli, challenge: &str, profile: Option<&str>) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let idx = resolve_challenge(&ws, challenge)?;
+    let revision = idx
+        .artifacts
+        .iter()
+        .find(|a| a.is_original)
+        .or_else(|| idx.artifacts.first())
+        .ok_or_else(|| {
+            AppError::Storage(StorageError::InvalidPath(
+                "challenge has no artifacts to analyze".into(),
+            ))
+        })?;
+    let profile_name = profile.unwrap_or(crate::workflow::profiles::ELF_TRIAGE_ID);
+    let workflow = crate::workflow::profiles::resolve_profile(profile_name).ok_or_else(|| {
+        AppError::Storage(StorageError::InvalidPath(format!(
+            "unknown profile: {profile_name}"
+        )))
+    })?;
+    let artifact_path = ws.root().join(&revision.relative_path);
+    let plan = crate::workflow::planner::build_plan(&workflow, &artifact_path)
+        .map_err(|e| AppError::Storage(StorageError::InvalidPath(e.to_string())))?;
+
+    if cli.json {
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
+                "plan": plan,
+            }))?,
+        })
+    } else {
+        let mut text = format!(
+            "Plan: {} v{} ({:?})\n",
+            plan.workflow_id, plan.workflow_version, plan.execution_class
+        );
+        for t in &plan.tasks {
+            text.push_str(&format!(
+                "  {} [{}]{} deps:{:?}\n    exec: {} {:?}\n",
+                t.task_key,
+                t.adapter_id,
+                if t.optional { " (optional)" } else { "" },
+                t.depends_on,
+                t.executable.as_deref().unwrap_or("<unknown adapter>"),
+                t.args
+            ));
+        }
+        text.push_str("Dry run: no task was executed.");
+        Ok(CommandOutput { ok: true, text })
+    }
+}
+
+/// List persisted findings, optionally filtered by severity.
 fn findings_list(cli: &Cli, severity: Option<&str>) -> Result<CommandOutput, AppError> {
     let ws = open_workspace(cli)?;
     let severity = match severity {

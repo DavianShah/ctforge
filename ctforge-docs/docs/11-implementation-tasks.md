@@ -75,7 +75,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: supported versions tested; raw output preserved.
 - [x] **T053** Add `checksec` adapter with implementation/version detection.
   - Acceptance: unknown implementation is reported unsupported, not misparsed.
-- [ ] **T054** Define `reverse.elf-triage` workflow profile.
+- [x] **T054** Define `reverse.elf-triage` workflow profile.
   - Acceptance: dry-run is deterministic and missing tools are shown.
 - [ ] **T055** Add Ghidra Headless adapter detection and invocation builder.
   - Acceptance: unit tests for invocation, timeout, version, unique project path.

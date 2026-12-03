@@ -497,3 +497,24 @@ Network access is available in this environment; `Cargo.lock` is committed.
   not map columns precisely. Because the environment's `checksec` is a Python
   shim, the Python form is primary. A per-implementation arg/format matrix is a
   future refinement when a real run proves necessary.
+
+## T054 — `reverse.elf-triage` profile and plan CLI
+
+- Status: complete
+- Implementation: `workflow::profiles::elf_triage()` returns the static ELF triage
+  DAG — required `identify` (system.file) then optional parallel
+  strings/elf_headers/checksec, all depending on `identify`. Every external step
+  is optional so a missing tool degrades to a skip. `resolve_profile` maps names
+  to workflows. Wired `ctforge plan` and `ctforge run --dry-run` to resolve the
+  profile (default ELF triage), pick the challenge's original artifact, build the
+  plan and render text/JSON. Dry-run never executes a task.
+- Files changed: `src/workflow/{mod,profiles}.rs`, `src/app/mod.rs`, `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 141 tests (+3 profiles, +1 CLI plan).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Profile tests
+  assert static-only classes and identify-required/optional-others. E2E `plan`
+  test asserts ≥4 tasks, dependency graph, args-as-arrays. Updated the
+  unimplemented-exit-2 test to use `cache stats` now that `plan` works.
+- Remaining issues: profile args come from the planner's central table; the ELF
+  triage profile does not yet emit structured ELF facts into findings until run
+  execution persists them (T033 model ready). Ghidra optional step (T055+) not
+  yet added to this profile.

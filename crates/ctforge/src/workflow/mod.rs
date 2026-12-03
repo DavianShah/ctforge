@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::domain::ExecutionClass;
 
 pub mod planner;
+pub mod profiles;
 pub mod scheduler;
 
 /// Version of the workflow schema.
