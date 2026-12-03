@@ -54,7 +54,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 
 ## Phase 4 — Workflow engine
 
-- [ ] **T040** Define versioned workflow/task schema.
+- [x] **T040** Define versioned workflow/task schema.
   - Acceptance: unknown adapters/refs/conditions rejected before run.
 - [ ] **T041** Implement DAG validation and deterministic planning.
   - Acceptance: cycle and dependency tests pass.

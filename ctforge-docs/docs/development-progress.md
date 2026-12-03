@@ -325,3 +325,22 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Remaining issues: findings come only from a run document; nothing produces
   them yet until adapters/workflow run (T032, T050+). `findings list` does not
   yet filter by challenge (needs run→challenge resolution).
+
+## T040 — Versioned workflow/task schema
+
+- Status: complete
+- Implementation: `workflow` defines `Workflow` (id/version/execution class) with
+  `BTreeMap`-keyed `TaskDef`s (adapter, deps, input, optionality, timeout, byte
+  caps, concurrency, class). `validate()` rejects wrong schema version, empty or
+  control-char ids, empty task sets, unknown/self dependencies, malformed input
+  refs, and cycles, returning a deterministic topological order (Kahn with
+  `BTreeSet` frontier). Input refs allow `$primary_artifact` and
+  `task:<key>:<output>`.
+- Files changed: `src/lib.rs`, `src/workflow/mod.rs`.
+- Tests executed: `cargo test --workspace` — 99 tests (+7 workflow).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  linear ordering, cycles, self-cycles, unknown deps, bad input refs, wrong
+  version and task-output references.
+- Remaining issues: cycle detection initially inverted indegree semantics; fixed
+  (indegree now counts a task's own unemitted dependencies). Scheduler and
+  dry-run planner come in T041–T044.

@@ -12,5 +12,6 @@ pub mod logging;
 pub mod runtime;
 pub mod storage;
 pub mod tools;
+pub mod workflow;
 
 pub use domain::SCHEMA_VERSION;
