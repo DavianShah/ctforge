@@ -41,7 +41,93 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
             path_or_id,
             deep: _,
         } => inspect(cli, path_or_id),
+        Command::Findings { command } => match command {
+            crate::cli::FindingsCommand::List {
+                challenge: _,
+                severity,
+            } => findings_list(cli, severity.as_deref()),
+            crate::cli::FindingsCommand::Show { finding_id } => {
+                findings_show(cli, finding_id.clone())
+            }
+        },
         _ => Err(AppError::NotImplemented("command")),
+    }
+}
+
+/// Show a finding and its evidence.
+fn findings_list(cli: &Cli, severity: Option<&str>) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let severity = match severity {
+        Some(s) => Some(serde_json::from_value::<crate::domain::Severity>(
+            serde_json::Value::String(s.to_string()),
+        )?),
+        None => None,
+    };
+    let findings = storage::list_findings(&ws, severity)?;
+    if cli.json {
+        let rows: Vec<_> = findings
+            .iter()
+            .map(|f| {
+                serde_json::json!({
+                    "finding_id": f.finding_id.to_string(),
+                    "title": f.title,
+                    "severity": f.severity,
+                    "confidence": f.confidence,
+                    "status": f.status,
+                })
+            })
+            .collect();
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(
+                &serde_json::json!({ "ok": true, "findings": rows }),
+            )?,
+        })
+    } else if findings.is_empty() {
+        Ok(CommandOutput {
+            ok: true,
+            text: "No findings.".into(),
+        })
+    } else {
+        let mut text = String::from("Findings:\n");
+        for f in &findings {
+            text.push_str(&format!(
+                "  {}  {}  [{:?}/{:?}]\n",
+                f.finding_id, f.title, f.severity, f.confidence
+            ));
+        }
+        Ok(CommandOutput { ok: true, text })
+    }
+}
+
+/// Show a finding and its evidence.
+fn findings_show(cli: &Cli, finding_id: String) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let id = crate::domain::FindingId::parse(&finding_id)?;
+    let (finding, evidence) = storage::show_finding(&ws, id)?;
+    if cli.json {
+        let payload = serde_json::json!({ "ok": true, "finding": finding, "evidence": evidence });
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&payload)?,
+        })
+    } else {
+        let mut text = format!(
+            "Finding: {}\n{}\n{}\nSeverity: {:?}  Confidence: {:?}\nEvidence ({}):\n",
+            finding.finding_id,
+            finding.title,
+            finding.summary,
+            finding.severity,
+            finding.confidence,
+            evidence.len()
+        );
+        for e in &evidence {
+            text.push_str(&format!(
+                "  {} [{:?}] {:?}\n",
+                e.evidence_id, e.evidence_type, e.location
+            ));
+        }
+        Ok(CommandOutput { ok: true, text })
     }
 }
 

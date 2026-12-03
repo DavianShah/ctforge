@@ -168,6 +168,143 @@ fn inspect_json_mode_is_valid_json() {
 }
 
 #[test]
+fn findings_show_persists_and_renders() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+
+    let challenge_id = ctforge::domain::ChallengeId::new();
+    let run_id = ctforge::domain::RunId::new();
+    let finding_id = ctforge::domain::FindingId::new();
+    let artifact_id = ctforge::domain::ArtifactId::new();
+
+    let finding = ctforge::domain::Finding {
+        finding_id,
+        run_id,
+        challenge_id,
+        artifact_id: Some(artifact_id),
+        rule_id: None,
+        category: "reverse".into(),
+        kind: "observation".into(),
+        title: "Interesting string".into(),
+        summary: "A comparison routine is referenced.".into(),
+        severity: ctforge::domain::Severity::Info,
+        confidence: ctforge::domain::Confidence::Medium,
+        status: ctforge::domain::FindingStatus::New,
+        evidence_ids: vec!["e1".into()],
+        created_at: time::OffsetDateTime::now_utc(),
+    };
+    let evidence = ctforge::domain::Evidence {
+        evidence_id: "e1".into(),
+        finding_id,
+        source_artifact_id: artifact_id,
+        execution_id: None,
+        evidence_type: ctforge::domain::EvidenceType::ToolOutputLine,
+        location: ctforge::domain::EvidenceLocation::Line { line: 12 },
+        excerpt: Some("strcmp".into()),
+        raw_ref: None,
+        provenance: ctforge::domain::EvidenceProvenance {
+            source: "elf.strings".into(),
+            tool_version: None,
+            detection_quality: None,
+        },
+    };
+    let mut doc = ctforge::storage::FindingsDocument::new();
+    doc.add(finding, vec![evidence]).unwrap();
+    ctforge::storage::store_findings(&ws, run_id, &doc).unwrap();
+
+    // Findings stored under the workspace; --json on stdout stays parseable.
+    let out = ctforge()
+        .args(["--json", "-w"])
+        .arg(ws.root())
+        .args(["findings", "show", &finding_id.to_string()])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["evidence"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn findings_list_and_severity_filter() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let run_id = ctforge::domain::RunId::new();
+    let mut doc = ctforge::storage::FindingsDocument::new();
+
+    for (title, sev) in [
+        ("info one", ctforge::domain::Severity::Info),
+        ("high one", ctforge::domain::Severity::High),
+    ] {
+        let fid = ctforge::domain::FindingId::new();
+        let art = ctforge::domain::ArtifactId::new();
+        let f = ctforge::domain::Finding {
+            finding_id: fid,
+            run_id,
+            challenge_id: ctforge::domain::ChallengeId::new(),
+            artifact_id: Some(art),
+            rule_id: None,
+            category: "reverse".into(),
+            kind: "observation".into(),
+            title: title.into(),
+            summary: "s".into(),
+            severity: sev,
+            confidence: ctforge::domain::Confidence::Low,
+            status: ctforge::domain::FindingStatus::New,
+            evidence_ids: vec!["e".into()],
+            created_at: time::OffsetDateTime::now_utc(),
+        };
+        let e = ctforge::domain::Evidence {
+            evidence_id: "e".into(),
+            finding_id: fid,
+            source_artifact_id: art,
+            execution_id: None,
+            evidence_type: ctforge::domain::EvidenceType::RuleMatch,
+            location: ctforge::domain::EvidenceLocation::Line { line: 1 },
+            excerpt: None,
+            raw_ref: None,
+            provenance: ctforge::domain::EvidenceProvenance {
+                source: "elf.strings".into(),
+                tool_version: None,
+                detection_quality: None,
+            },
+        };
+        doc.add(f, vec![e]).unwrap();
+    }
+    ctforge::storage::store_findings(&ws, run_id, &doc).unwrap();
+
+    // Unfiltered list shows both.
+    let all = ctforge()
+        .args(["--json", "-w"])
+        .arg(ws.root())
+        .args(["findings", "list"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&all).unwrap();
+    assert_eq!(v["findings"].as_array().unwrap().len(), 2);
+
+    // Severity filter returns only the high one.
+    let high = ctforge()
+        .args(["--json", "-w"])
+        .arg(ws.root())
+        .args(["findings", "list", "--severity", "high"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&high).unwrap();
+    let arr = v["findings"].as_array().unwrap();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["title"], "high one");
+}
+
+#[test]
 fn unimplemented_command_exits_2() {
     ctforge().args(["plan", "whatever"]).assert().code(2);
 }

@@ -307,3 +307,21 @@ Network access is available in this environment; `Cargo.lock` is committed.
   and oversized excerpts.
 - Remaining issues: `findings list/show` CLI (T034) needs run persistence; the
   domain model is ready for it.
+
+## T034 — Findings list/show CLI
+
+- Status: complete
+- Implementation: `storage::findings` persists a run's `findings.json`
+  (`FindingsDocument` = findings + evidence). `add()` re-validates the evidence
+  invariant before persisting. `list_findings` scans all runs (optional severity
+  filter, sorted by time); `show_finding` loads a finding and its evidence.
+  CLI `findings list [--severity]` and `findings show <id>` render text or JSON.
+  Severity/confidence vocabulary comes from the T010 enums (snake_case, stable).
+- Files changed: `src/storage/{mod,findings}.rs`, `src/app/mod.rs`, `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 92 tests (+2 CLI findings).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. E2E tests cover
+  persist→show (JSON evidence count) and list + severity filter returning only
+  matching findings.
+- Remaining issues: findings come only from a run document; nothing produces
+  them yet until adapters/workflow run (T032, T050+). `findings list` does not
+  yet filter by challenge (needs run→challenge resolution).

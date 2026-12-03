@@ -49,7 +49,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: raw output preserved and parser version/limitations documented.
 - [x] **T033** Define normalized Finding and Evidence entities.
   - Acceptance: every finding validates evidence references.
-- [ ] **T034** Implement findings list/show and severity/confidence vocabulary.
+- [x] **T034** Implement findings list/show and severity/confidence vocabulary.
   - Acceptance: no finding is emitted without provenance/evidence.
 
 ## Phase 4 — Workflow engine

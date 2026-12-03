@@ -3,16 +3,18 @@
 //! All workspace writes go through this module. It owns the documented
 //! directory layout, atomic JSON writes, and path-containment checks.
 
-mod artifact;
-mod atomic;
-mod challenge;
-mod document;
-mod hash;
-mod paths;
+pub mod artifact;
+pub mod atomic;
+pub mod challenge;
+pub mod document;
+pub mod findings;
+pub mod hash;
+pub mod paths;
 
 pub use artifact::{VerifyOutcome, list_artifacts, show_artifact, verify_artifact};
 pub use challenge::{AddOutcome, ChallengeIndex, add_challenge, list_challenges, open_challenge};
 pub use document::{LoadOutcome, load_versioned, store_versioned};
+pub use findings::{FindingsDocument, list_findings, load_findings, show_finding, store_findings};
 pub use hash::{file_size, sha256_file};
 pub use paths::{WorkspaceLayout, resolve_within};
 
@@ -40,6 +42,10 @@ pub enum StorageError {
     ChallengeNotFound(crate::domain::ChallengeId),
     #[error("artifact not found: {0}")]
     ArtifactNotFound(crate::domain::ArtifactId),
+    #[error("finding not found: {0}")]
+    FindingNotFound(crate::domain::FindingId),
+    #[error("invalid finding: {0}")]
+    Finding(#[from] crate::domain::FindingError),
     #[error("input too large at {path}: {size} bytes (max {max})")]
     InputTooLarge { path: PathBuf, size: u64, max: u64 },
     #[error("workspace manifest missing at {0}")]
