@@ -45,7 +45,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: large file tests do not read entire file into memory.
 - [x] **T031** Implement native signature checks for a small initial format set.
   - Acceptance: exact signatures and truncated/ambiguous/unknown cases covered.
-- [ ] **T032** Add optional `file` adapter and parser.
+- [x] **T032** Add optional `file` adapter and parser.
   - Acceptance: raw output preserved and parser version/limitations documented.
 - [x] **T033** Define normalized Finding and Evidence entities.
   - Acceptance: every finding validates evidence references.

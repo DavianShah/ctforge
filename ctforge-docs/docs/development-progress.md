@@ -344,3 +344,22 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Remaining issues: cycle detection initially inverted indegree semantics; fixed
   (indegree now counts a task's own unemitted dependencies). Scheduler and
   dry-run planner come in T041–T044.
+
+## T032 — `file` adapter and parser
+
+- Status: complete
+- Implementation: `adapters::file::FileAdapter` (static class, id `system.file`)
+  builds `file -b -- <path>` (path after `--` so a leading-dash path is not a
+  flag; never a shell) and parses the first non-empty output line as a
+  `tool_reported` description. Non-zero exit, empty output and timeout each
+  yield an explicit limitation; raw stdout/stderr are always retained alongside
+  the parse result. Parser version is recorded.
+- Files changed: `src/adapters/{mod,file}.rs`, `src/runtime/spec.rs`, `src/lib.rs`.
+- Tests executed: `cargo test --workspace` — 104 tests (+5 adapter).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  argument-vector construction (no shell), first-line parsing, non-zero exit,
+  empty output and timeout, each preserving raw output.
+- Remaining issues: also deduplicated `ExecutionClass` (runtime now re-exports
+  `domain::ExecutionClass` instead of defining a second enum). A real `file`
+  binary is present in this environment but CI tests use fixtures; a fake-`file`
+  integration via `FakeTools` is covered by the T024 harness.

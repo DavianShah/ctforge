@@ -5,14 +5,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Execution class of an invocation. Dynamic/remote require authorization and
-/// are rejected by the runner unless explicitly enabled (see `08-security-model.md`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExecutionClass {
-    Static,
-    DynamicLocal,
-    RemoteScoped,
-}
+/// Execution class of an invocation. Re-exported from the domain so there is a
+/// single definition. Dynamic/remote require authorization and are rejected by
+/// the runner unless explicitly enabled (see `08-security-model.md`).
+pub use crate::domain::ExecutionClass;
 
 /// What the child's stdin is connected to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

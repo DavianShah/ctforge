@@ -3,6 +3,7 @@
 //! This library is the control plane. Specialist analysis stays in external
 //! tools invoked through bounded, argument-vector process execution.
 
+pub mod adapters;
 pub mod app;
 pub mod cli;
 pub mod domain;
