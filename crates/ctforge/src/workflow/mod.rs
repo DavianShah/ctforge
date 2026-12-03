@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::ExecutionClass;
 
+pub mod scheduler;
+
 /// Version of the workflow schema.
 pub const WORKFLOW_SCHEMA_VERSION: u32 = 1;
 

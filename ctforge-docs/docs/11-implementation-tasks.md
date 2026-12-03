@@ -56,9 +56,9 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 
 - [x] **T040** Define versioned workflow/task schema.
   - Acceptance: unknown adapters/refs/conditions rejected before run.
-- [ ] **T041** Implement DAG validation and deterministic planning.
+- [x] **T041** Implement DAG validation and deterministic planning.
   - Acceptance: cycle and dependency tests pass.
-- [ ] **T042** Implement bounded scheduler and per-adapter concurrency.
+- [x] **T042** Implement bounded scheduler and per-adapter concurrency.
   - Acceptance: synthetic workflow never exceeds configured process limit.
 - [ ] **T043** Implement partial failure, skip semantics and cancellation recovery.
   - Acceptance: independent branches complete when an optional task fails.

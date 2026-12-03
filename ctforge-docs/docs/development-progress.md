@@ -363,3 +363,33 @@ Network access is available in this environment; `Cargo.lock` is committed.
   `domain::ExecutionClass` instead of defining a second enum). A real `file`
   binary is present in this environment but CI tests use fixtures; a fake-`file`
   integration via `FakeTools` is covered by the T024 harness.
+
+## T041 — DAG validation and deterministic planning
+
+- Status: complete
+- Implementation: delivered with T040. `Workflow::validate()` performs cycle
+  detection and returns a deterministic topological order (Kahn, `BTreeSet`
+  frontier). Scheduler (T042) reuses it and rejects invalid workflows before any
+  task runs.
+- Files changed: `src/workflow/mod.rs`.
+- Tests executed: `cargo test --workspace`.
+- Verification: cycle/self-cycle/ordering tests pass (see T040 + T042).
+- Remaining issues: none.
+
+## T042 — Bounded scheduler and per-adapter concurrency
+
+- Status: complete
+- Implementation: `workflow::scheduler::run` executes a validated workflow through
+  a `TaskExecutor` abstraction. Honors dependencies (a task runs only when all
+  deps succeeded), a global concurrency cap and per-adapter caps (via Tokio
+  semaphores), and recomputes readiness each round. Executor uses boxed `Send`
+  futures so tasks can be spawned on the runtime. Rejects zero concurrency and
+  invalid workflows.
+- Files changed: `src/workflow/{mod,scheduler}.rs`.
+- Tests executed: `cargo test --workspace` — 111 tests (+7 scheduler).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  dependency ordering, required-failure skips dependents, optional failure does
+  not block independent branches, missing-tool skip, bounded concurrency (peak
+  ≤ cap), cyclic rejection and zero-cap rejection.
+- Remaining issues: readiness recomputed per round is O(tasks²) — fine for MVP
+  DAG sizes; optimize only if a measured need appears.
