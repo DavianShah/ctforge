@@ -43,7 +43,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 
 - [x] **T030** Implement streaming SHA-256 and bounded file metadata collection.
   - Acceptance: large file tests do not read entire file into memory.
-- [ ] **T031** Implement native signature checks for a small initial format set.
+- [x] **T031** Implement native signature checks for a small initial format set.
   - Acceptance: exact signatures and truncated/ambiguous/unknown cases covered.
 - [ ] **T032** Add optional `file` adapter and parser.
   - Acceptance: raw output preserved and parser version/limitations documented.

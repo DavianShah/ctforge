@@ -3,10 +3,13 @@
 //! Maps CLI commands to storage use cases. Presentation stays in `cli`; this
 //! layer owns control flow and returns typed results the CLI renders.
 
+pub mod inspect;
+
 use std::path::PathBuf;
 
 use crate::cli::{ArtifactCommand, ChallengeCommand, Cli, Command};
 use crate::domain::{ChallengeId, DomainError};
+use crate::fingerprint::FileFacts;
 use crate::storage::{self, StorageError};
 
 /// Outcome of running a command: text to show and whether JSON was requested.
@@ -34,7 +37,49 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
             ArtifactCommand::Show { artifact_id } => artifact_show(cli, artifact_id.clone()),
             ArtifactCommand::Verify { artifact_id } => artifact_verify(cli, artifact_id.clone()),
         },
+        Command::Inspect {
+            path_or_id,
+            deep: _,
+        } => inspect(cli, path_or_id),
         _ => Err(AppError::NotImplemented("command")),
+    }
+}
+
+/// Static fingerprint inspection of a path or artifact ID.
+fn inspect(cli: &Cli, path_or_id: &str) -> Result<CommandOutput, AppError> {
+    if let Ok(id) = crate::domain::ArtifactId::parse(path_or_id) {
+        let ws = open_workspace(cli)?;
+        let facts = self::inspect::inspect_artifact(&ws, id)?;
+        render_facts(cli, path_or_id, facts)
+    } else {
+        let path = PathBuf::from(path_or_id);
+        let facts = self::inspect::inspect_path(path.clone())?;
+        render_facts(cli, &path.display().to_string(), facts)
+    }
+}
+
+fn render_facts(cli: &Cli, label: &str, facts: FileFacts) -> Result<CommandOutput, AppError> {
+    if cli.json {
+        let fmt = serde_json::json!({
+            "ok": true,
+            "target": label,
+            "size_bytes": facts.size_bytes,
+            "sha256": facts.sha256,
+            "format": format!("{:?}", facts.format),
+            "detection_quality": format!("{:?}", facts.detection_quality),
+        });
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&fmt)?,
+        })
+    } else {
+        Ok(CommandOutput {
+            ok: true,
+            text: format!(
+                "Target: {}\nSHA-256: {}\nSize: {} bytes\nFormat: {:?}\nDetection: {:?}\nNo challenge binary was executed.",
+                label, facts.sha256, facts.size_bytes, facts.format, facts.detection_quality
+            ),
+        })
     }
 }
 

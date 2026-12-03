@@ -130,6 +130,44 @@ fn verbose_logs_go_to_stderr_not_stdout() {
 }
 
 #[test]
+fn inspect_reports_facts_without_executing() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("thing.elf");
+    std::fs::write(
+        &src,
+        b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x03\x00\x3e\x00",
+    )
+    .unwrap();
+
+    let assert = ctforge().args(["inspect"]).arg(&src).assert().success();
+    let stdout = String::from_utf8_lossy(&assert.get_output().stdout).to_string();
+    assert!(stdout.contains("SHA-256"), "{stdout}");
+    assert!(stdout.contains("Elf"), "{stdout}");
+    assert!(
+        stdout.contains("No challenge binary was executed"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn inspect_json_mode_is_valid_json() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("x.png");
+    std::fs::write(&src, b"\x89PNG\r\n\x1a\n").unwrap();
+    let out = ctforge()
+        .args(["--json", "inspect"])
+        .arg(&src)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["ok"], true);
+    assert!(v["format"].as_str().unwrap().contains("Png"));
+}
+
+#[test]
 fn unimplemented_command_exits_2() {
     ctforge().args(["plan", "whatever"]).assert().code(2);
 }

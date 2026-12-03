@@ -7,6 +7,21 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use tokio::sync::{Mutex, MutexGuard};
+
+/// Serializes process-spawning tests within this test binary.
+///
+/// Writing a script while another thread forks lets the forked child inherit
+/// the write fd, and then `exec` fails with ETXTBSY ("Text file busy"). Mutexing
+/// the whole write→spawn window across tests removes the interleaving. Held
+/// across `.await` points, so this is a tokio (async) mutex. Each test should
+/// call [`serial_guard`] first and hold it for its duration.
+pub async fn serial_guard() -> MutexGuard<'static, ()> {
+    static LOCK: OnceLock<&'static Mutex<()>> = OnceLock::new();
+    let lock = LOCK.get_or_init(|| Box::leak(Box::new(Mutex::new(()))));
+    lock.lock().await
+}
 
 /// A temporary directory of fake executables.
 #[derive(Debug)]
@@ -26,10 +41,17 @@ impl FakeTools {
     }
 
     /// Write an executable shell script named `name`.
+    ///
+    /// Written to a temp path and renamed into place. Renaming avoids ETXTBSY
+    /// ("Text file busy"): a concurrently-spawned child can briefly hold a
+    /// writable fd to the destination, and exec'ing a file that is open for
+    /// writing fails. Rename gives readers only the fully-written inode.
     pub fn script(&self, name: &str, body: &str) -> PathBuf {
         let path = self.dir.path().join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write fake script");
-        make_executable(&path);
+        let tmp = self.dir.path().join(format!(".{name}.tmp"));
+        fs::write(&tmp, format!("#!/bin/sh\n{body}\n")).expect("write fake script");
+        make_executable(&tmp);
+        fs::rename(&tmp, &path).expect("rename fake script into place");
         path
     }
 

@@ -270,3 +270,22 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Remaining issues: `T031` (native signature checks) is substantially met by
   `signature.rs` here; remaining gaps are the optional `file` adapter (T032) and
   ELF-specific facts (T050).
+
+## T031 — Native signature checks + `inspect` wiring
+
+- Status: complete
+- Implementation: signature detection landed in T030 (`fingerprint::signature`);
+  this task exposes it through the CLI. `app::inspect` fingerprints a path or
+  artifact ID and renders facts + detection quality; it never executes the
+  input. `ctforge inspect <path|id> [--deep]` and `--json` are wired.
+- Files changed: `src/app/mod.rs` (converted to module dir), `src/app/inspect.rs`,
+  `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 84 tests.
+- Verification: fmt / clippy `-D warnings` / check / test exit 0; full suite run
+  repeatedly with no failures. New E2E tests cover text inspect (reports PET/ELF
+  magic, "No challenge binary was executed") and JSON inspect.
+- Remaining issues: also fixed a real flaky-test bug found while running the
+  suite: the fake-tool harness intermittently hit ETXTBSY ("Text file busy")
+  because one test forked while another held a script's write fd. Fixed by
+  serializing the write→spawn window with an async mutex (`common::serial_guard`),
+  not by loosening assertions.
