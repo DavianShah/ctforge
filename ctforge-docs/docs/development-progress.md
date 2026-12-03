@@ -595,3 +595,20 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Remaining issues: fixed two real bugs tests caught: empty-workspace path
   returned before the "no tool was re-executed" footer, and the findings test
   never added a challenge. JSON report + schema validation next (T061).
+
+## T061 — Versioned JSON report
+
+- Status: complete
+- Implementation: `reporting::json` builds a `JsonReport` (`schema_version`,
+  workspace id/name, per-challenge artifacts + findings) from persisted records
+  only, and collects execution failures from `<run>/run.json` documents when
+  present. `render_json` serializes pretty JSON. Wired `report --format json`
+  (whole workspace or a single challenge). Validated as JSON by E2E tests.
+- Files changed: `src/reporting/{mod,json}.rs`, `src/app/mod.rs`, `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 164 tests (+3 unit, +1 CLI).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover the
+  versioned empty report, artifact inclusion + JSON validity, execution-failure
+  collection (failed vs succeeded filtering) and an E2E versioned report.
+- Remaining issues: `run.json` persistence format for task results is provisional
+  until the run-execution path writes it; `collect_execution_failures` tolerates
+  its absence (empty list). Formal JSON Schema generation is a later concern.

@@ -132,15 +132,29 @@ fn report(
 ) -> Result<CommandOutput, AppError> {
     let ws = open_workspace(cli)?;
     let fmt = format.unwrap_or("md");
-    if fmt != "md" {
-        return Err(AppError::NotImplemented("report --format json"));
-    }
 
-    let body = if challenge == "*" || challenge.is_empty() {
-        crate::reporting::render_report_markdown(&ws)?
+    let body = if fmt == "json" {
+        if challenge == "*" || challenge.is_empty() {
+            crate::reporting::render_json(&ws)?
+        } else {
+            // Single-challenge JSON: build whole report, filter to one challenge.
+            let id = find_challenge_id(&ws, challenge)?;
+            let mut report = crate::reporting::build_report(&ws)?;
+            report
+                .challenges
+                .retain(|c| c.challenge_id == id.to_string());
+            serde_json::to_string_pretty(&report)
+                .map_err(|e| AppError::Storage(StorageError::InvalidPath(format!("json: {e}"))))?
+        }
+    } else if fmt == "md" {
+        if challenge == "*" || challenge.is_empty() {
+            crate::reporting::render_report_markdown(&ws)?
+        } else {
+            let id = find_challenge_id(&ws, challenge)?;
+            crate::reporting::render_challenge_markdown(&ws, id)?
+        }
     } else {
-        let id = find_challenge_id(&ws, challenge)?;
-        crate::reporting::render_challenge_markdown(&ws, id)?
+        return Err(AppError::NotImplemented("report --format json"));
     };
 
     if let Some(path) = output {

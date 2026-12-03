@@ -357,6 +357,39 @@ fn report_can_write_to_file() {
 }
 
 #[test]
+fn report_json_is_versioned_and_valid() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let src = base.path().join("a.bin");
+    std::fs::write(&src, b"data").unwrap();
+    let added = ctforge::storage::add_challenge(&ws, &src, "J").unwrap();
+
+    let out = ctforge()
+        .args(["--json", "-w"])
+        .arg(ws.root())
+        .args([
+            "report",
+            &added.challenge.challenge_id.to_string(),
+            "--format",
+            "json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["schema_version"], 1);
+    assert!(
+        v["challenges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "J")
+    );
+}
+
+#[test]
 fn unimplemented_command_exits_2() {
     // `cache` has no behavior yet; it must exit 2 (usage), not pretend success.
     ctforge().args(["cache", "stats"]).assert().code(2);
