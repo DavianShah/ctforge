@@ -561,3 +561,18 @@ Network access is available in this environment; `Cargo.lock` is committed.
   scan) but not executed without Ghidra; a real Ghidra run is gated (T057). The
   schema is validated in Rust; formal JSON Schema generation is a later release
   concern per `schemas/README.md`.
+
+## T057 — Optional Ghidra integration test
+
+- Status: complete
+- Implementation: `tests/ghidra_integration.rs` with two `#[ignore]`d tests that
+  run only when `GHIDRA_HOME`/an explicit path resolves `analyzeHeadless`
+  (assert the executable is a real file and the invocation is an argument vector
+  ending in `-import`), plus a non-ignored test asserting resolution returns
+  `None` when Ghidra is absent. CI never requires Ghidra.
+- Files changed: `crates/ctforge/tests/ghidra_integration.rs`.
+- Tests executed: `cargo test --workspace` — 155 passed (2 ignored).
+- Verification: fmt / clippy `-D warnings` / test exit 0; ignored tests listed
+  with their gating reason.
+- Remaining issues: the ignored tests need a local Ghidra install to execute;
+  `ctforge-export` post-script execution is validated structurally only.

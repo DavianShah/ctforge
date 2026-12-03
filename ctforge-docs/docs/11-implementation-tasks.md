@@ -81,7 +81,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: unit tests for invocation, timeout, version, unique project path.
 - [x] **T056** Write Ghidra post-script to export versioned JSON.
   - Acceptance: fixture validates program metadata/function records; script hash recorded.
-- [ ] **T057** Add optional Ghidra integration test.
+- [x] **T057** Add optional Ghidra integration test.
   - Acceptance: runs only when an explicit Ghidra path is configured.
 
 ## Phase 6 — Reporting and hardening
