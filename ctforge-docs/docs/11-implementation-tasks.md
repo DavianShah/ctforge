@@ -60,9 +60,9 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: cycle and dependency tests pass.
 - [x] **T042** Implement bounded scheduler and per-adapter concurrency.
   - Acceptance: synthetic workflow never exceeds configured process limit.
-- [ ] **T043** Implement partial failure, skip semantics and cancellation recovery.
+- [x] **T043** Implement partial failure, skip semantics and cancellation recovery.
   - Acceptance: independent branches complete when an optional task fails.
-- [ ] **T044** Implement dry-run plan output.
+- [x] **T044** Implement dry-run plan output.
   - Acceptance: exact executable and argument arrays shown; no child command invoked.
 
 ## Phase 5 — First static ELF workflow

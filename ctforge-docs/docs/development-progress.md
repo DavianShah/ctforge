@@ -393,3 +393,37 @@ Network access is available in this environment; `Cargo.lock` is committed.
   ≤ cap), cyclic rejection and zero-cap rejection.
 - Remaining issues: readiness recomputed per round is O(tasks²) — fine for MVP
   DAG sizes; optimize only if a measured need appears.
+
+## T043 — Partial failure and skip semantics
+
+- Status: complete
+- Implementation: covered by the T042 scheduler. Required-dependency failure →
+  dependents `skipped_dependency_failed` with a reason; optional failure records
+  `failed` without blocking independent branches; missing tool →
+  `skipped_tool_missing`. Status vocabulary from T010 preserves the distinction
+  (`NFR-001`, `04-cli-specification.md` §5).
+- Files changed: `src/workflow/scheduler.rs` (tests).
+- Tests executed: `cargo test --workspace`.
+- Verification: scheduler tests `required_failure_skips_dependents`,
+  `optional_failure_does_not_block_independent_branch`,
+  `missing_tool_skips_but_independent_continues` pass.
+- Remaining issues: Ctrl-C cancellation *recovery* (readable partial run record)
+  needs run persistence and is deferred to the run-execution task; the scheduler
+  itself is cancellation-safe (spawned tasks are dropped).
+
+## T044 — Dry-run plan output
+
+- Status: complete
+- Implementation: `workflow::planner::build_plan` renders a validated workflow as
+  a deterministic `Plan` (topological order) of `PlannedTask`s showing adapter,
+  resolved executable, exact argument array, deps, optionality, class and
+  timeout. A central adapter table drives arg rendering so it cannot drift from
+  run-time invocation. Unknown adapters are planned but marked
+  `adapter_known: false`. No child process runs.
+- Files changed: `src/workflow/{mod,planner}.rs`.
+- Tests executed: `cargo test --workspace` — 116 tests (+5 planner).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  deterministic ordering, exact args/executable, unknown-adapter marking, cycle
+  rejection and arg-array (not shell string) serialization.
+- Remaining issues: `ctforge plan` CLI wiring (needs a profile→workflow source)
+  lands with the ELF workflow profile (T054).
