@@ -19,7 +19,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: pure unit tests for validation and serialization.
 - [x] **T011** Implement workspace initialization and manifest validation.
   - Acceptance: init creates documented layout; malformed/unsupported manifest fails with actionable error.
-- [ ] **T012** Implement atomic JSON read/write and path containment checks.
+- [x] **T012** Implement atomic JSON read/write and path containment checks.
   - Acceptance: traversal and escaping symlink tests pass.
 - [ ] **T013** Implement challenge add/list/show.
   - Acceptance: input is copied by default, not modified, hashed and recorded.

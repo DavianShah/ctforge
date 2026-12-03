@@ -56,7 +56,13 @@ pub fn resolve_within(root: &Path, path: &Path) -> Result<PathBuf, StorageError>
     let remainder = normalized
         .strip_prefix(&existing)
         .map_err(|_| StorageError::InvalidPath(normalized.display().to_string()))?;
-    let resolved = canonical_existing.join(remainder);
+    // Joining an empty remainder would append a trailing slash, turning a file
+    // reference into a directory reference, so only join when non-empty.
+    let resolved = if remainder.as_os_str().is_empty() {
+        canonical_existing
+    } else {
+        canonical_existing.join(remainder)
+    };
 
     if resolved.starts_with(&canonical_root) {
         Ok(resolved)

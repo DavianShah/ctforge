@@ -4,8 +4,10 @@
 //! directory layout, atomic JSON writes, and path-containment checks.
 
 mod atomic;
+mod document;
 mod paths;
 
+pub use document::{LoadOutcome, load_versioned, store_versioned};
 pub use paths::{WorkspaceLayout, resolve_within};
 
 use paths::ensure_contained_dir;
@@ -30,6 +32,8 @@ pub enum StorageError {
     AlreadyInitialized(PathBuf),
     #[error("workspace manifest missing at {0}")]
     ManifestMissing(PathBuf),
+    #[error("cannot read persisted document at {path}: {detail}")]
+    CorruptDocument { path: PathBuf, detail: String },
     #[error("io error at {path}: {source}")]
     Io {
         path: PathBuf,

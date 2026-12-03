@@ -101,3 +101,21 @@ Network access is available in this environment; `Cargo.lock` is committed.
   real bug found by tests: init validated layout before creating the root, so
   canonicalization failed; root is now created first.
 - Remaining issues: none.
+
+## T012 — Versioned JSON read/write and path containment
+
+- Status: complete
+- Implementation: `storage::document` adds `load_versioned` / `store_versioned`
+  over the atomic writer. Reads probe `schema_version` first so a wrong-version
+  document is a hard, actionable error (never silently read as empty then
+  rewritten), corrupt JSON is a typed `CorruptDocument`, missing is
+  `LoadOutcome::Missing`, and every access is contained within the workspace
+  root via `resolve_within`.
+- Files changed: `src/storage/{mod,document,paths}.rs`, `docs/11-*.md`.
+- Tests executed: `cargo test --workspace` — 26 tests (22 unit + 4 integration).
+- Verification: fmt / clippy `-D warnings` / check / test all exit 0. Fixed a
+  real bug the round-trip test caught: `resolve_within` appended a trailing
+  slash when the target already existed (`join("")`), turning a file path into
+  a directory reference so every `load` returned `Missing`. Now only joins a
+  non-empty remainder.
+- Remaining issues: none.
