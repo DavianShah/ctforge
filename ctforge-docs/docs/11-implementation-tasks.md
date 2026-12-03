@@ -36,7 +36,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: JSON stdout stays parseable; logs go to stderr/files.
 - [x] **T023** Implement tool executable resolver and version probe abstraction.
   - Acceptance: available/missing/misconfigured/version-unsupported states distinguished.
-- [ ] **T024** Add fake-process integration test harness.
+- [x] **T024** Add fake-process integration test harness.
   - Acceptance: no test requires a real external analyzer.
 
 ## Phase 3 — Fingerprinting and findings

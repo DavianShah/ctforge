@@ -235,3 +235,20 @@ Network access is available in this environment; `Cargo.lock` is committed.
   probe failure.
 - Remaining issues: `version_unsupported` state exists in the enum but no
   adapter has a compatibility policy yet — set per adapter in later tasks.
+
+## T024 — Fake-process test harness
+
+- Status: complete
+- Implementation: shared `tests/common/mod.rs` provides `FakeTools`, which writes
+  real executable shell scripts into a temp dir: `fake` (fixed stdout + exit
+  code), `echo_args` (prints each argument on its own line), `sleeper` (for
+  timeout tests), and `script` for arbitrary bodies. Placed under `tests/` so it
+  is not shipped in the library.
+- Files changed: `crates/ctforge/tests/common/mod.rs`, `crates/ctforge/tests/fake_process.rs`.
+- Tests executed: `cargo test --workspace` — 73 tests.
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Four runner
+  tests prove arbitrary arguments (spaces, `$()`, backticks, `;`, leading dash)
+  reach the fake tool verbatim, output/exit flow correctly, and a sleeper times
+  out — with zero real external tools.
+- Remaining issues: harness scripts are shell-based; a cross-platform (non-shell)
+  fake would be needed before any non-Unix target.
