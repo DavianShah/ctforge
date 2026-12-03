@@ -71,7 +71,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: test fixtures cover 32/64-bit, endianness, invalid/truncated ELF.
 - [x] **T051** Add `strings` adapter.
   - Acceptance: bounded output, path-with-spaces, non-zero and parser errors covered.
-- [ ] **T052** Add `readelf` adapter for headers/sections/symbols.
+- [x] **T052** Add `readelf` adapter for headers/sections/symbols.
   - Acceptance: supported versions tested; raw output preserved.
 - [ ] **T053** Add `checksec` adapter with implementation/version detection.
   - Acceptance: unknown implementation is reported unsupported, not misparsed.

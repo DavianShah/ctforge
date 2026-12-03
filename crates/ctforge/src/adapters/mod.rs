@@ -6,6 +6,7 @@
 //! [`ExecutionOutcome`] (`07-tool-adapter-contract.md`).
 
 pub mod file;
+pub mod readelf;
 pub mod strings;
 
 use crate::runtime::ExecutionOutcome;

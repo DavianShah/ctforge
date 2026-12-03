@@ -461,3 +461,19 @@ Network access is available in this environment; `Cargo.lock` is committed.
   truncation.
 - Remaining issues: line cap is a fixed constant; make it configurable when a
   config system exists.
+
+## T052 — `readelf` adapter
+
+- Status: complete
+- Implementation: `adapters::readelf::ReadelfAdapter` (static, `elf.readelf`)
+  plans `readelf -a -- <path>` and preserves full output, capped at 50k lines
+  with a truncation marker. Non-zero exit (invalid ELF) is a limitation; raw
+  stdout/stderr retained. Detailed ELF facts come from `fingerprint::elf`; this
+  adapter's role is the raw section/symbol listing.
+- Files changed: `src/adapters/{mod,readelf}.rs`.
+- Tests executed: `cargo test --workspace` — 132 tests (+4 readelf).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  argument shape, valid output, non-ELF non-zero and empty-success handling.
+- Remaining issues: parser is intentionally shallow (text preserved for later
+  structured extraction); a version-gated section/symbol parser is a future task
+  if findings need structured ELF symbols.
