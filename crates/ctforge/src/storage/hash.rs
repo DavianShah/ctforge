@@ -36,6 +36,13 @@ pub fn sha256_file(path: impl AsRef<Path>) -> StorageResult<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// SHA-256 of in-memory bytes.
+pub fn sha256_bytes(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    format!("{:x}", hasher.finalize())
+}
+
 /// Size of a file in bytes.
 pub fn file_size(path: impl AsRef<Path>) -> StorageResult<u64> {
     Ok(path

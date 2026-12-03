@@ -58,6 +58,10 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
             format,
             output,
         } => report(cli, challenge, format.as_deref(), output.as_deref()),
+        Command::Cache { command } => match command {
+            crate::cli::CacheCommand::Stats => cache_stats(cli),
+            crate::cli::CacheCommand::Clear { dry_run } => cache_clear(cli, *dry_run),
+        },
         Command::Findings { command } => match command {
             crate::cli::FindingsCommand::List {
                 challenge: _,
@@ -69,6 +73,48 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
         },
         _ => Err(AppError::NotImplemented("command")),
     }
+}
+
+/// Report cache statistics.
+fn cache_stats(cli: &Cli) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let stats = crate::cache::stats(&ws)?;
+    if cli.json {
+        let payload = serde_json::json!({ "ok": true, "entries": stats.entries });
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&payload)?,
+        })
+    } else {
+        Ok(CommandOutput {
+            ok: true,
+            text: format!(
+                "Cache: {} entr{} at {}",
+                stats.entries,
+                if stats.entries == 1 { "y" } else { "ies" },
+                stats.path.display()
+            ),
+        })
+    }
+}
+
+/// Clear the cache (honors --dry-run).
+fn cache_clear(cli: &Cli, dry_run: bool) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let removed = crate::cache::clear(&ws, dry_run)?;
+    let suffix = if dry_run {
+        " (dry run: nothing removed)"
+    } else {
+        ""
+    };
+    Ok(CommandOutput {
+        ok: true,
+        text: format!(
+            "Would remove {removed} entr{ies}{suffix}",
+            ies = if removed == 1 { "y" } else { "ies" },
+            suffix = suffix
+        ),
+    })
 }
 
 /// Produce a dry-run plan for a challenge under a profile.

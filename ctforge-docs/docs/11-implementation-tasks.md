@@ -94,7 +94,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: escape-sequence/log-injection tests pass.
 - [x] **T063** Add workspace recovery and corruption diagnostics.
   - Acceptance: partial run after interruption remains inspectable.
-- [ ] **T064** Add cache only for deterministic static adapters.
+- [x] **T064** Add cache only for deterministic static adapters.
   - Acceptance: complete cache key invalidates on file/tool/parser/config changes.
 - [ ] **T065** Conduct security review and release checklist.
   - Acceptance: all P0 security gates pass.

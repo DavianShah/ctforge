@@ -461,8 +461,57 @@ fn status_reports_healthy_and_corrupt() {
 
 #[test]
 fn unimplemented_command_exits_2() {
-    // `cache` has no behavior yet; it must exit 2 (usage), not pretend success.
-    ctforge().args(["cache", "stats"]).assert().code(2);
+    // `tools` has no behavior yet; it must exit 2 (usage), not pretend success.
+    ctforge().args(["tools", "list"]).assert().code(2);
+}
+
+#[test]
+fn cache_clear_dry_run_does_not_delete() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let k = ctforge::cache::CacheKey {
+        input_sha256: "abc".into(),
+        adapter_id: "bin.strings".into(),
+        adapter_version: "0.1.0".into(),
+        tool_version: Some("1.0".into()),
+        args: vec!["-n".into(), "4".into()],
+        config_hash: "cfg".into(),
+        workflow_version: "0.1.0".into(),
+        parser_version: "strings-lines-1".into(),
+    };
+    ctforge::cache::store(
+        &ws,
+        &k,
+        ctforge::cache::CachedResult {
+            digest: String::new(),
+            parser_version: "v".into(),
+            value: None,
+            limitation: None,
+            stdout: String::new(),
+            stderr: String::new(),
+        },
+    )
+    .unwrap();
+
+    ctforge()
+        .args(["--json", "-w"])
+        .arg(ws.root())
+        .args(["cache", "clear", "--dry-run"])
+        .assert()
+        .success();
+
+    // Dry run preserved the entry.
+    let out = ctforge()
+        .args(["--json", "-w"])
+        .arg(ws.root())
+        .args(["cache", "stats"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["entries"], 1);
 }
 
 #[test]

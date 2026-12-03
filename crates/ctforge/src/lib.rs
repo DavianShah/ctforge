@@ -5,6 +5,7 @@
 
 pub mod adapters;
 pub mod app;
+pub mod cache;
 pub mod cli;
 pub mod diagnostics;
 pub mod domain;

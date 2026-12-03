@@ -649,3 +649,22 @@ Network access is available in this environment; `Cargo.lock` is committed.
   repair. A corrupt challenge.json blocks that challenge only — other challenges
   still load. Run resumption (resume vs new-run) is an explicit MVP "new-run-only"
   choice per `06-user-workflows.md` §8.
+
+## T064 — Deterministic static cache
+
+- Status: complete
+- Implementation: `cache` stores parse results under a complete `CacheKey`
+  (input sha256, adapter id+version, tool version, normalized args, config hash,
+  workflow version, parser version). The digest length-prefixes each field so a
+  separator cannot collide keys. Keys with an unknown tool version are never
+  cached (non-reproducible); a corrupt cache is a miss, not an error. Added
+  `storage::sha256_bytes` and a public atomic text-writer for the cache file.
+  Wired `cache stats` and `cache clear [--dry-run]`.
+- Files changed: `src/lib.rs`, `src/{cache,app/mod}.rs`,
+  `src/storage/{mod,hash}.rs`, `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 187 tests (+7 cache, +1 CLI).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  key stability, invalidation on every component change, non-cacheable keys,
+  store/lookup, miss on different key, and dry-run clear.
+- Remaining issues: nothing yet consumes the cache (no run-execution path calls
+  lookup/store); the API is ready for it. Negative caching is intentionally absent.

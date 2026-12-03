@@ -15,7 +15,12 @@ pub use artifact::{VerifyOutcome, list_artifacts, show_artifact, verify_artifact
 pub use challenge::{AddOutcome, ChallengeIndex, add_challenge, list_challenges, open_challenge};
 pub use document::{LoadOutcome, load_versioned, store_versioned};
 pub use findings::{FindingsDocument, list_findings, load_findings, show_finding, store_findings};
-pub use hash::{file_size, sha256_file};
+pub use hash::{file_size, sha256_bytes, sha256_file};
+
+/// Public atomic text write, for callers outside `storage` (e.g. the cache).
+pub fn write_text_atomic_public(path: &Path, text: &str) -> StorageResult<()> {
+    atomic::write_text_atomic(path, text)
+}
 pub use paths::{WorkspaceLayout, resolve_within};
 
 use paths::ensure_contained_dir;
