@@ -86,7 +86,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 
 ## Phase 6 — Reporting and hardening
 
-- [ ] **T060** Implement Markdown report from persisted records.
+- [x] **T060** Implement Markdown report from persisted records.
   - Acceptance: report generation does not execute tools.
 - [ ] **T061** Implement versioned JSON report.
   - Acceptance: JSON validates against fixture/schema and includes execution failures.

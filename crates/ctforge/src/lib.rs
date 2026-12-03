@@ -10,6 +10,7 @@ pub mod domain;
 pub mod exit;
 pub mod fingerprint;
 pub mod logging;
+pub mod reporting;
 pub mod runtime;
 pub mod storage;
 pub mod tools;

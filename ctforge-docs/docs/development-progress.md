@@ -576,3 +576,22 @@ Network access is available in this environment; `Cargo.lock` is committed.
   with their gating reason.
 - Remaining issues: the ignored tests need a local Ghidra install to execute;
   `ctforge-export` post-script execution is validated structurally only.
+
+## T060 — Markdown report
+
+- Status: complete
+- Implementation: `reporting::markdown` renders a whole-workspace report and a
+  per-challenge section from **persisted** records only (never reruns tools):
+  workspace header, artifacts table (name/size/sha256), findings with
+  severity/confidence. Untrusted text is Markdown-escaped (`|`, `*`, `_`, `` ` ``,
+  `#`, `<`, `>`, `\`) and excerpt lines capped. Wired `ctforge report <challenge>
+  [--format md] [--output PATH]` (JSON report is T061).
+- Files changed: `src/lib.rs`, `src/reporting/{mod,markdown}.rs`, `src/app/mod.rs`,
+  `tests/cli.rs`.
+- Tests executed: `cargo test --workspace` — 160 tests (+3 unit, +2 CLI).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  empty workspace footer, hostile-name escaping, findings-with-severity, E2E
+  stdout render and file output.
+- Remaining issues: fixed two real bugs tests caught: empty-workspace path
+  returned before the "no tool was re-executed" footer, and the findings test
+  never added a challenge. JSON report + schema validation next (T061).

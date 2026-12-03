@@ -52,6 +52,11 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
             dry_run: true,
             ..
         } => plan(cli, challenge, profile.as_deref()),
+        Command::Report {
+            challenge,
+            format,
+            output,
+        } => report(cli, challenge, format.as_deref(), output.as_deref()),
         Command::Findings { command } => match command {
             crate::cli::FindingsCommand::List {
                 challenge: _,
@@ -115,6 +120,45 @@ fn plan(cli: &Cli, challenge: &str, profile: Option<&str>) -> Result<CommandOutp
         }
         text.push_str("Dry run: no task was executed.");
         Ok(CommandOutput { ok: true, text })
+    }
+}
+
+/// Render a report from persisted records (Markdown; JSON is T061).
+fn report(
+    cli: &Cli,
+    challenge: &str,
+    format: Option<&str>,
+    output: Option<&std::path::Path>,
+) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let fmt = format.unwrap_or("md");
+    if fmt != "md" {
+        return Err(AppError::NotImplemented("report --format json"));
+    }
+
+    let body = if challenge == "*" || challenge.is_empty() {
+        crate::reporting::render_report_markdown(&ws)?
+    } else {
+        let id = find_challenge_id(&ws, challenge)?;
+        crate::reporting::render_challenge_markdown(&ws, id)?
+    };
+
+    if let Some(path) = output {
+        std::fs::write(path, &body).map_err(|source| {
+            AppError::Storage(StorageError::Io {
+                path: path.to_path_buf(),
+                source,
+            })
+        })?;
+        Ok(CommandOutput {
+            ok: true,
+            text: format!("Wrote Markdown report to {}", path.display()),
+        })
+    } else {
+        Ok(CommandOutput {
+            ok: true,
+            text: body,
+        })
     }
 }
 

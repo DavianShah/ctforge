@@ -305,6 +305,58 @@ fn findings_list_and_severity_filter() {
 }
 
 #[test]
+fn report_markdown_renders_persisted_records() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let src = base.path().join("a.bin");
+    std::fs::write(&src, b"data").unwrap();
+    let added = ctforge::storage::add_challenge(&ws, &src, "Reported").unwrap();
+
+    let out = ctforge()
+        .args(["-w"])
+        .arg(ws.root())
+        .args([
+            "report",
+            &added.challenge.challenge_id.to_string(),
+            "--format",
+            "md",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let md = String::from_utf8_lossy(&out);
+    assert!(
+        md.contains("# CTFORGE report") || md.contains("Challenge:"),
+        "{md}"
+    );
+    assert!(md.contains("no tool was re-executed"), "{md}");
+}
+
+#[test]
+fn report_can_write_to_file() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let src = base.path().join("a.bin");
+    std::fs::write(&src, b"data").unwrap();
+    let added = ctforge::storage::add_challenge(&ws, &src, "Reported").unwrap();
+    let dest = base.path().join("report.md");
+
+    ctforge()
+        .args(["-w"])
+        .arg(ws.root())
+        .args(["report", &added.challenge.challenge_id.to_string()])
+        .args(["--output"])
+        .arg(&dest)
+        .assert()
+        .success();
+
+    let md = std::fs::read_to_string(&dest).unwrap();
+    assert!(md.contains("Reported"), "{md}");
+}
+
+#[test]
 fn unimplemented_command_exits_2() {
     // `cache` has no behavior yet; it must exit 2 (usage), not pretend success.
     ctforge().args(["cache", "stats"]).assert().code(2);
