@@ -73,7 +73,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
   - Acceptance: bounded output, path-with-spaces, non-zero and parser errors covered.
 - [x] **T052** Add `readelf` adapter for headers/sections/symbols.
   - Acceptance: supported versions tested; raw output preserved.
-- [ ] **T053** Add `checksec` adapter with implementation/version detection.
+- [x] **T053** Add `checksec` adapter with implementation/version detection.
   - Acceptance: unknown implementation is reported unsupported, not misparsed.
 - [ ] **T054** Define `reverse.elf-triage` workflow profile.
   - Acceptance: dry-run is deterministic and missing tools are shown.

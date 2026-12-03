@@ -477,3 +477,23 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Remaining issues: parser is intentionally shallow (text preserved for later
   structured extraction); a version-gated section/symbol parser is a future task
   if findings need structured ELF symbols.
+
+## T053 — `checksec` adapter
+
+- Status: complete
+- Implementation: `adapters::checksec::ChecksecAdapter` (static, `elf.checksec`)
+  plans `checksec --file <path>` (Python-CLI form) and parses only a small known
+  text shape: it looks for RELRO/Canary/NX/PIE labels and requires at least two
+  to claim a recognized format. Unrecognized output → `unsupported` limitation
+  with raw output retained (never misparsed). Non-zero exit / timeout are
+  limitations. Tests use fixtures so no real checksec is required.
+- Files changed: `src/adapters/{mod,checksec}.rs`.
+- Tests executed: `cargo test --workspace` — 137 tests (+5 checksec).
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  Python-style pairs, bash-style columns, unknown-format fallback, non-zero exit
+  and argument-vector shape.
+- Remaining issues: the bash `checksec.sh` uses positional args and a single
+  tabular value line; the shared shallow parser recognizes the format but does
+  not map columns precisely. Because the environment's `checksec` is a Python
+  shim, the Python form is primary. A per-implementation arg/format matrix is a
+  future refinement when a real run proves necessary.

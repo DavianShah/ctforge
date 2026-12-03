@@ -5,6 +5,7 @@
 //! [`InvocationSpec`] for the central runtime and parses the resulting
 //! [`ExecutionOutcome`] (`07-tool-adapter-contract.md`).
 
+pub mod checksec;
 pub mod file;
 pub mod readelf;
 pub mod strings;
