@@ -41,7 +41,7 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 
 ## Phase 3 — Fingerprinting and findings
 
-- [ ] **T030** Implement streaming SHA-256 and bounded file metadata collection.
+- [x] **T030** Implement streaming SHA-256 and bounded file metadata collection.
   - Acceptance: large file tests do not read entire file into memory.
 - [ ] **T031** Implement native signature checks for a small initial format set.
   - Acceptance: exact signatures and truncated/ambiguous/unknown cases covered.

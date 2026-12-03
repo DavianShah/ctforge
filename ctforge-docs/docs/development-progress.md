@@ -252,3 +252,21 @@ Network access is available in this environment; `Cargo.lock` is committed.
   out — with zero real external tools.
 - Remaining issues: harness scripts are shell-based; a cross-platform (non-shell)
   fake would be needed before any non-Unix target.
+
+## T030 — Streaming hash and bounded metadata
+
+- Status: complete
+- Implementation: `fingerprint::collect_facts` reads at most 1 KiB for signature
+  detection and streams the SHA-256, so peak memory is independent of file size.
+  Native `detect_format` recognizes a narrow set (ELF w/ class/endian/e_type/
+  machine, PE via its MZ+offset signature, PNG, ZIP, gzip, PDF) and assigns a
+  `DetectionQuality` — `ExactMagic` only on unambiguous magic; truncated ELF and
+  bare MZ are `Heuristic`/`Unknown`, never a confident guess.
+- Files changed: `src/lib.rs`, `src/fingerprint/{mod,signature}.rs`.
+- Tests executed: `cargo test --workspace` — 76 tests.
+- Verification: fmt / clippy `-D warnings` / check / test exit 0. Tests cover
+  ELF detection, a 4 MiB file (header stays bounded), truncated inputs, PE
+  signature validation, all magics and unknown bytes.
+- Remaining issues: `T031` (native signature checks) is substantially met by
+  `signature.rs` here; remaining gaps are the optional `file` adapter (T032) and
+  ELF-specific facts (T050).
