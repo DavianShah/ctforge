@@ -4,11 +4,10 @@
 //! Profiles are resolved by name here and nowhere else, so `plan` and `run`
 //! cannot disagree about what a profile contains.
 //!
-//! Every external step is optional: a missing tool degrades to
-//! `skipped_tool_missing` and the run still completes. Native analysis (which
-//! needs no external tool) is what makes a profile useful on a bare host.
-
-use std::collections::BTreeMap;
+//! PWN profiles make every external step optional, so the run is useful with no
+//! tools installed (native analysis does the work). Reverse profiles keep
+//! `identify` required, matching their original contract: without `file` there
+//! is no confirmation the artifact is an ELF, and the run reports failure.
 
 use super::{TaskDef, WORKFLOW_SCHEMA_VERSION, Workflow};
 use crate::domain::ExecutionClass;
@@ -101,11 +100,6 @@ pub fn resolve(name: Option<&str>) -> Result<ProfileSpec, StorageError> {
         }),
         _ => unreachable!("canonical id checked against profile_ids"),
     }
-}
-
-/// Back-compat helper: resolve a name to a workflow only.
-pub fn resolve_profile(name: &str) -> Option<Workflow> {
-    resolve(Some(name)).ok().map(|s| s.workflow)
 }
 
 fn optional_task(adapter_id: &str, deps: &[&str], timeout_seconds: u64) -> TaskDef {
@@ -236,18 +230,6 @@ pub fn pwn_deep() -> ProfileSpec {
     );
     spec.max_concurrency = 1;
     spec
-}
-
-/// Every built-in profile, for listing.
-pub fn all() -> BTreeMap<&'static str, ProfileSpec> {
-    [
-        (ELF_TRIAGE_ID, elf_triage()),
-        (ELF_DEEP_ID, elf_deep()),
-        (PWN_TRIAGE_ID, pwn_triage()),
-        (PWN_DEEP_ID, pwn_deep()),
-    ]
-    .into_iter()
-    .collect()
 }
 
 #[cfg(test)]

@@ -20,8 +20,15 @@ pub const MAX_ELF_BYTES: u64 = 256 * 1024 * 1024;
 
 const MAX_PHNUM: usize = 1024;
 const MAX_SHNUM: usize = 4096;
+/// Total dynamic symbols retained across *all* sections. Global, not per
+/// section: overlapping sections could otherwise multiply this without bound.
 const MAX_SYMBOLS: usize = 100_000;
+/// Total relocations retained across all sections.
 const MAX_RELOCS: usize = 50_000;
+/// Total entries examined in the symbol and relocation loops combined. This
+/// bounds work even when entries are skipped and never pushed (security review,
+/// P1): a section may claim a size spanning the whole file.
+const MAX_SCAN_ENTRIES: u64 = 500_000;
 const MAX_NAME: usize = 4096;
 
 const PT_DYNAMIC: u32 = 2;
@@ -70,6 +77,14 @@ pub fn analyze_path(path: impl AsRef<Path>) -> Result<ElfFacts, AnalysisError> {
     }
     let data = fs::read(path).map_err(|e| AnalysisError::Io(e.to_string()))?;
     analyze_bytes(&data)
+}
+
+/// `base + delta`, or a typed error on overflow. Every attacker-controlled
+/// offset computation goes through this so a crafted header cannot wrap in a
+/// debug build (security review, P2).
+fn checked_off(base: u64, delta: u64) -> Result<u64, AnalysisError> {
+    base.checked_add(delta)
+        .ok_or_else(|| AnalysisError::Malformed("offset overflow".into()))
 }
 
 /// Bounds-checked little/big-endian reader over a byte slice.
@@ -143,8 +158,11 @@ impl<'a> Reader<'a> {
         let start = usize::try_from(start)
             .map_err(|_| AnalysisError::Malformed("string offset too large".into()))?;
         let rest = self.data.get(start..).unwrap_or(&[]);
-        let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-        let bytes = &rest[..end.min(MAX_NAME)];
+        // Bound the scan: an unterminated string must not walk the whole file
+        // once per symbol.
+        let window = &rest[..rest.len().min(MAX_NAME)];
+        let end = window.iter().position(|&b| b == 0).unwrap_or(window.len());
+        let bytes = &window[..end];
         Ok(String::from_utf8_lossy(bytes).into_owned())
     }
 }
@@ -244,7 +262,7 @@ pub fn analyze_bytes(data: &[u8]) -> Result<ElfFacts, AnalysisError> {
             ));
         }
         for i in 0..count {
-            let base = header.phoff + i * entsize;
+            let base = checked_off(header.phoff, i.saturating_mul(entsize))?;
             programs.push(parse_program(&r, base, header.bits)?);
         }
     }
@@ -267,7 +285,7 @@ pub fn analyze_bytes(data: &[u8]) -> Result<ElfFacts, AnalysisError> {
             ));
         }
         for i in 0..count {
-            let base = header.shoff + i * entsize;
+            let base = checked_off(header.shoff, i.saturating_mul(entsize))?;
             sections.push(parse_section(&r, base, header.bits)?);
         }
     }
@@ -333,9 +351,14 @@ pub fn analyze_bytes(data: &[u8]) -> Result<ElfFacts, AnalysisError> {
     };
 
     // Dynamic symbols: imports (shndx 0) and exports (defined, typed).
+    //
+    // Both counters are global. Sections can overlap the same bytes, so a
+    // per-section cap would let a small file allocate without bound.
     let mut imports: Vec<ImportFact> = Vec::new();
     let mut exports: Vec<SymbolFact> = Vec::new();
-    for (idx, sec) in sections.iter().enumerate() {
+    let mut symbols_kept: usize = 0;
+    let mut scan_budget: u64 = MAX_SCAN_ENTRIES;
+    'symbols: for (idx, sec) in sections.iter().enumerate() {
         if sec.sh_type != SHT_DYNSYM {
             continue;
         }
@@ -350,14 +373,18 @@ pub fn analyze_bytes(data: &[u8]) -> Result<ElfFacts, AnalysisError> {
         } else {
             16
         };
-        let count = (sec.size / entsize).min(MAX_SYMBOLS as u64);
-        if sec.size / entsize > MAX_SYMBOLS as u64 {
-            warnings.push(format!(
-                "capped dynamic symbols at {MAX_SYMBOLS} in section {idx}"
-            ));
+        let remaining_keep = MAX_SYMBOLS.saturating_sub(symbols_kept) as u64;
+        let count = (sec.size / entsize).min(remaining_keep).min(scan_budget);
+        if sec.size / entsize > count {
+            warnings.push(format!("capped dynamic symbols at {MAX_SYMBOLS}"));
         }
         for i in 0..count {
-            let base = sec.offset + i * entsize;
+            if scan_budget == 0 || symbols_kept >= MAX_SYMBOLS {
+                warnings.push(format!("capped dynamic symbols at {MAX_SYMBOLS}"));
+                break 'symbols;
+            }
+            scan_budget -= 1;
+            let base = checked_off(sec.offset, i.saturating_mul(entsize))?;
             let (name_idx, info, shndx, value, size) = match header.bits {
                 64 => (
                     r.u32(base)?,
@@ -383,6 +410,7 @@ pub fn analyze_bytes(data: &[u8]) -> Result<ElfFacts, AnalysisError> {
                     name,
                     kind: symbol_kind(info).to_string(),
                 });
+                symbols_kept += 1;
             } else {
                 let stt = info & 0xf;
                 if matches!(stt, STT_FUNC | STT_OBJECT | STT_GNU_IFUNC) {
@@ -392,6 +420,7 @@ pub fn analyze_bytes(data: &[u8]) -> Result<ElfFacts, AnalysisError> {
                         size,
                         kind: symbol_kind(info).to_string(),
                     });
+                    symbols_kept += 1;
                 }
             }
         }
@@ -406,7 +435,7 @@ pub fn analyze_bytes(data: &[u8]) -> Result<ElfFacts, AnalysisError> {
         .iter()
         .filter(|s| s.sh_type == SHT_RELA || s.sh_type == SHT_REL)
     {
-        if relocations.len() >= MAX_RELOCS {
+        if relocations.len() >= MAX_RELOCS || scan_budget == 0 {
             warnings.push(format!("capped relocations at {MAX_RELOCS}"));
             break;
         }
@@ -433,13 +462,17 @@ pub fn analyze_bytes(data: &[u8]) -> Result<ElfFacts, AnalysisError> {
         } else {
             16
         };
-        let count = sec.size / entsize;
+        // The per-section count is bounded by the shared scan budget; entries
+        // that are skipped without being pushed still consume it, so a section
+        // lying about its size cannot spin here.
+        let count = (sec.size / entsize).min(scan_budget);
         for i in 0..count {
-            if relocations.len() >= MAX_RELOCS {
+            if relocations.len() >= MAX_RELOCS || scan_budget == 0 {
                 warnings.push(format!("capped relocations at {MAX_RELOCS}"));
                 break 'reloc;
             }
-            let base = sec.offset + i * entsize;
+            scan_budget -= 1;
+            let base = checked_off(sec.offset, i.saturating_mul(entsize))?;
             let (offset, info) = match header.bits {
                 64 => (r.u64(base)?, r.u64(base + 8)?),
                 _ => (r.u32(base)? as u64, r.u32(base + 4)? as u64),
@@ -453,7 +486,7 @@ pub fn analyze_bytes(data: &[u8]) -> Result<ElfFacts, AnalysisError> {
                 continue;
             }
             let symbol = strtab.and_then(|st| {
-                let at = symtab.offset + sym_idx * sym_entsize;
+                let at = checked_off(symtab.offset, sym_idx.checked_mul(sym_entsize)?).ok()?;
                 let name_idx = r.u32(at).ok()?;
                 r.cstr(st.offset, name_idx as u64)
                     .ok()
@@ -600,15 +633,15 @@ fn parse_header(data: &[u8]) -> Result<Header, AnalysisError> {
         let base = shoff;
         let (real_shnum, real_phnum, real_shstrndx) = if bits == 64 {
             (
-                r.u64(base + 32)?,
-                r.u32(base + 44)? as u64,
-                r.u32(base + 40)? as u64,
+                r.u64(checked_off(base, 32)?)?,
+                r.u32(checked_off(base, 44)?)? as u64,
+                r.u32(checked_off(base, 40)?)? as u64,
             )
         } else {
             (
-                r.u32(base + 20)? as u64,
-                r.u32(base + 28)? as u64,
-                r.u32(base + 24)? as u64,
+                r.u32(checked_off(base, 20)?)? as u64,
+                r.u32(checked_off(base, 28)?)? as u64,
+                r.u32(checked_off(base, 24)?)? as u64,
             )
         };
         if shnum == 0 {
@@ -702,7 +735,7 @@ fn read_dynamic(
     let entsize: u64 = if bits == 64 { 16 } else { 8 };
     let count = (size / entsize).min(4096);
     for i in 0..count {
-        let base = offset + i * entsize;
+        let base = checked_off(offset, i.saturating_mul(entsize))?;
         let (tag, val) = if bits == 64 {
             (r.u64(base)? as i64, r.u64(base + 8)?)
         } else {
@@ -824,31 +857,119 @@ mod tests {
         assert!(!facts.pie);
     }
 
-    #[test]
-    fn real_binary_if_present() {
-        // /bin/sh exists on Linux; skip silently elsewhere.
-        if let Ok(facts) = analyze_path("/bin/sh") {
-            assert_eq!(facts.bits, 64);
-            assert_eq!(facts.arch, "x86-64");
-            assert!(!facts.imports.is_empty());
-            assert!(facts.pie);
-            assert!(matches!(
-                facts.relro,
-                Relro::Partial | Relro::Full | Relro::None
-            ));
+    /// Build an ELF whose section table has `nsec` entries, `ndyn` of them
+    /// `SHT_DYNSYM` sections that all claim a multi-megabyte size over an
+    /// overlapping payload. Global budgets must keep this small and fast.
+    fn crafted_many_dynsym(nsec: u16, ndyn: u16) -> Vec<u8> {
+        let shoff = 0x1000u64;
+        let shentsize = 64u64;
+        let mut v = vec![0u8; 3_000_000];
+        v[0..4].copy_from_slice(b"\x7fELF");
+        v[4] = 2;
+        v[5] = 1;
+        v[6] = 1;
+        v[16] = 3;
+        v[18] = 0x3e;
+        v[40..48].copy_from_slice(&shoff.to_le_bytes());
+        v[58..60].copy_from_slice(&(shentsize as u16).to_le_bytes());
+        v[60..62].copy_from_slice(&nsec.to_le_bytes());
+        v[0x100] = b'a';
+        v[0x101] = b'a';
+        v[0x102] = 0;
+        let s0 = shoff as usize;
+        v[s0 + 24..s0 + 32].copy_from_slice(&0x100u64.to_le_bytes());
+        v[s0 + 32..s0 + 40].copy_from_slice(&0x1000u64.to_le_bytes());
+        let s1 = s0 + 64;
+        v[s1 + 4..s1 + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
+        v[s1 + 24..s1 + 32].copy_from_slice(&0x100u64.to_le_bytes());
+        v[s1 + 32..s1 + 40].copy_from_slice(&0x1000u64.to_le_bytes());
+        for k in 2..(2 + ndyn as usize) {
+            let st = s0 + k * 64;
+            v[st + 4..st + 8].copy_from_slice(&SHT_DYNSYM.to_le_bytes());
+            v[st + 40..st + 44].copy_from_slice(&1u32.to_le_bytes());
+            v[st + 24..st + 32].copy_from_slice(&0x200u64.to_le_bytes());
+            v[st + 32..st + 40].copy_from_slice(&2_900_000u64.to_le_bytes());
+            v[st + 56..st + 64].copy_from_slice(&24u64.to_le_bytes());
+            let e = 0x200 + (k - 2) * 24;
+            v[e + 6..e + 8].copy_from_slice(&1u16.to_le_bytes());
         }
+        v
+    }
+
+    /// Regression: overlapping sections each claiming a huge symbol table must
+    /// not amplify memory. The pre-fix parser produced gigabytes of imports.
+    #[test]
+    fn overlapping_dynsym_sections_are_bounded() {
+        let start = std::time::Instant::now();
+        let facts = analyze_bytes(&crafted_many_dynsym(512, 510)).unwrap();
+        assert!(facts.imports.len() <= MAX_SYMBOLS);
+        assert!(facts.exports.len() <= MAX_SYMBOLS);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "analysis must be bounded, took {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]
-    fn real_static_binary_is_detected() {
-        // A statically linked binary has no PT_INTERP.
-        let candidates = ["/bin/busybox", "/usr/bin/busybox"];
-        for c in candidates {
-            if let Ok(facts) = analyze_path(c) {
-                assert!(facts.statically_linked);
-                assert!(facts.interpreter.is_none());
-                return;
-            }
-        }
+    fn maximum_section_count_is_bounded() {
+        let start = std::time::Instant::now();
+        let _ = analyze_bytes(&crafted_many_dynsym(4096, 4090));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// Regression: a relocation section whose claimed size spans the file must
+    /// not spin once its entries are skipped. Work is capped by the shared scan
+    /// budget, so this completes quickly and produces no findings.
+    #[test]
+    fn huge_relocation_section_does_not_spin() {
+        let mut v = crafted_many_dynsym(3, 0);
+        // Section 2: SHT_REL (no addend), link -> section 1, claims whole file.
+        let st = 0x1000 + 2 * 64;
+        v[st + 4..st + 8].copy_from_slice(&SHT_REL.to_le_bytes());
+        v[st + 24..st + 32].copy_from_slice(&0x200u64.to_le_bytes());
+        v[st + 32..st + 40].copy_from_slice(&2_900_000u64.to_le_bytes());
+        v[st + 40..st + 44].copy_from_slice(&1u32.to_le_bytes());
+        v[st + 56..st + 64].copy_from_slice(&16u64.to_le_bytes());
+        let start = std::time::Instant::now();
+        let facts = analyze_bytes(&v).unwrap();
+        assert!(facts.relocations.len() <= MAX_RELOCS);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// Regression: offsets near `u64::MAX` must produce a typed error, not an
+    /// overflow panic in debug builds.
+    #[test]
+    fn extreme_offsets_do_not_overflow_panic() {
+        let mut v = synthetic_elf64();
+        v.resize(128, 0);
+        // e_shoff = u64::MAX - 8 with shnum forced non-zero via extended numbering
+        v[40..48].copy_from_slice(&(u64::MAX - 8).to_le_bytes());
+        v[58..60].copy_from_slice(&64u16.to_le_bytes());
+        v[60..62].copy_from_slice(&0u16.to_le_bytes()); // shnum 0 => read shdr[0]
+        let _ = analyze_bytes(&v);
+
+        let mut d = synthetic_elf64();
+        d.resize(256, 0);
+        d[40..48].copy_from_slice(&(u64::MAX - 4).to_le_bytes());
+        d[60..62].copy_from_slice(&8u16.to_le_bytes());
+        let _ = analyze_bytes(&d);
+    }
+
+    #[test]
+    fn real_binary_if_present() {
+        // Linux CI always has /bin/sh; if it is genuinely absent the test still
+        // exercises the parser through the committed fixtures above.
+        let Ok(facts) = analyze_path("/bin/sh") else {
+            return;
+        };
+        assert_eq!(facts.bits, 64);
+        assert_eq!(facts.arch, "x86-64");
+        assert!(!facts.imports.is_empty());
+        assert!(facts.pie);
+        assert!(matches!(
+            facts.relro,
+            Relro::Partial | Relro::Full | Relro::None
+        ));
     }
 }

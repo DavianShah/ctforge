@@ -9,7 +9,7 @@
 //! - `pyghidraRun --headless` runs the same analyzer through PyGhidra (Python
 //!   3). It requires `pyghidra` to be importable by the Python it selects.
 //!
-//! [`GhidraLauncher::detect`] probes both and records which one is usable, so a
+//! [`GhidraAdapter::resolve_install`] probes both and records which is usable, so a
 //! deep profile degrades to an honest skip instead of a silent failure.
 //!
 //! `plan()` never touches the filesystem: project and export directories are
@@ -30,6 +30,10 @@ pub const PARSER_VERSION: &str = "ghidra-json-2";
 
 /// Environment variable pointing at a Ghidra install root.
 pub const GHIDRA_HOME_VAR: &str = "GHIDRA_HOME";
+
+/// Ceiling on the export JSON we will load, matching the bounded-output policy
+/// applied to every other untrusted artifact.
+pub const MAX_EXPORT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// How the analyzer is launched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,21 +66,29 @@ pub struct GhidraInstall {
 
 /// Discover the bundled post-script shipped in the repository.
 ///
-/// Looked up relative to the running executable (installed layout) and the
-/// current directory (developer layout). Absence is `None`, never an error.
+/// Only paths relative to the **running executable** are considered. The process
+/// working directory is deliberately excluded: Ghidra executes whatever this
+/// path names, and a user may run CTFORGE from inside an unpacked challenge
+/// bundle that contains a hostile `scripts/ghidra/ctforge_export.py`
+/// (security review, P1). Absence is `None`, never an error.
 pub fn discover_script() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(dir.join("scripts/ghidra/ctforge_export.py"));
-        candidates.push(dir.join("../scripts/ghidra/ctforge_export.py"));
-        candidates.push(dir.join("../../scripts/ghidra/ctforge_export.py"));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("scripts/ghidra/ctforge_export.py"));
-    }
-    candidates.into_iter().find(|p| p.is_file())
+    discover_script_from(&std::env::current_exe().ok()?)
+}
+
+/// Exe-relative lookup, split out so the "no CWD" rule is unit-testable.
+///
+/// Candidates walk *up* from the executable's directory (installed layout:
+/// `<prefix>/bin/../scripts/...`; developer layout: `target/release/../../scripts/...`).
+/// The process working directory is never consulted.
+pub fn discover_script_from(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    [
+        dir.join("scripts/ghidra/ctforge_export.py"),
+        dir.join("../scripts/ghidra/ctforge_export.py"),
+        dir.join("../../scripts/ghidra/ctforge_export.py"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
 }
 
 /// Read the Ghidra version from an install root.
@@ -279,6 +291,16 @@ impl GhidraAdapter {
     /// a broken script is reported rather than silently treated as no data.
     pub fn read_export(&self) -> Result<Option<GhidraExport>, String> {
         let path = self.export_path();
+        if let Ok(meta) = std::fs::metadata(&path)
+            && meta.len() > MAX_EXPORT_BYTES
+        {
+            return Err(format!(
+                "Ghidra export at {} is {} bytes, above the {} byte cap",
+                path.display(),
+                meta.len(),
+                MAX_EXPORT_BYTES
+            ));
+        }
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -477,6 +499,43 @@ mod tests {
         let out = GhidraAdapter::default().parse(&outcome);
         assert!(out.limitation.as_deref().unwrap().contains("timed out"));
         assert_eq!(out.raw_stdout, "log\n");
+    }
+
+    #[test]
+    fn script_discovery_is_exe_relative_never_cwd() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("ctforge");
+        std::fs::write(&exe, b"").unwrap();
+
+        // Nothing next to the executable: must be None, even though a hostile
+        // script exists under the process CWD.
+        assert!(discover_script_from(&exe).is_none());
+
+        // Installed layout: <prefix>/bin/../scripts/...
+        let scripts = root.path().join("scripts/ghidra");
+        std::fs::create_dir_all(&scripts).unwrap();
+        let script = scripts.join("ctforge_export.py");
+        std::fs::write(&script, b"# bundled\n").unwrap();
+        let found = discover_script_from(&exe).expect("found via ../scripts");
+        assert_eq!(
+            std::fs::canonicalize(found).unwrap(),
+            std::fs::canonicalize(&script).unwrap()
+        );
+    }
+
+    #[test]
+    fn oversized_export_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ctforge_export.json");
+        let f = std::fs::File::create(&path).unwrap();
+        f.set_len(MAX_EXPORT_BYTES + 1).unwrap();
+        let adapter = GhidraAdapter {
+            export_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        assert!(adapter.read_export().is_err());
     }
 
     #[test]

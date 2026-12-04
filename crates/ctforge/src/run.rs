@@ -125,9 +125,24 @@ pub async fn run_static_workflow_in_env(
     let started_at = OffsetDateTime::now_utc();
 
     // Native analysis: independent of every external tool, and honest about
-    // failure. A refusal (e.g. not an ELF) is recorded, not fatal.
+    // failure. A refusal (e.g. not an ELF) is recorded, not fatal. Cap warnings
+    // are surfaced in the run summary so a truncated analysis is not mistaken
+    // for a clean one.
     let (native_facts, native_status) = match analysis::analyze_path(&artifact_path) {
-        Ok(facts) => (Some(facts), "analyzed".to_string()),
+        Ok(facts) => {
+            let mut notes = facts.warnings.clone();
+            if !notes.is_empty() {
+                notes.sort();
+                notes.dedup();
+                notes.truncate(5);
+            }
+            let status = if notes.is_empty() {
+                "analyzed".to_string()
+            } else {
+                format!("analyzed with warnings: {}", notes.join("; "))
+            };
+            (Some(facts), status)
+        }
         Err(err) => (None, format!("skipped: {err}")),
     };
 
@@ -147,10 +162,18 @@ pub async fn run_static_workflow_in_env(
     .await
     .map_err(|e| storage::StorageError::InvalidPath(e.to_string()))?;
 
-    // External tool facts (Ghidra export lives on disk; read it now).
+    // External tool facts. The Ghidra export lives on disk; read it through the
+    // adapter so a malformed export is reported (in run.json) rather than
+    // silently treated as "no Ghidra data". A broken post-script is evidence
+    // worth not losing.
     let mut tool_text = BTreeMap::new();
     let mut raw_refs = BTreeMap::new();
-    let (ghidra, ghidra_ref) = read_ghidra_export(&run_dir, ws.root());
+    let mut ghidra_errors: Vec<String> = Vec::new();
+    let (ghidra, ghidra_ref) = read_ghidra_export(&run_dir, &mut ghidra_errors);
+    // Record which Ghidra produced the export (ADR-017); absent installs yield None.
+    let ghidra_version = crate::adapters::ghidra::GhidraAdapter::default()
+        .resolve_install()
+        .and_then(|i| i.version);
     {
         let collected = collected.lock().unwrap_or_else(|p| p.into_inner());
         for c in collected.iter() {
@@ -167,6 +190,7 @@ pub async fn run_static_workflow_in_env(
         raw_refs,
         ghidra,
         ghidra_ref,
+        ghidra_version: ghidra_version.clone(),
     };
     let outcomes = rules::evaluate(&facts);
     let (findings, evidence) =
@@ -192,15 +216,20 @@ pub async fn run_static_workflow_in_env(
     // A required task that could not run (missing tool) or that failed/timed out
     // makes the run fail. Optional tasks never do.
     let required_failed = results.values().any(|r| {
-        matches!(
-            r.status,
-            TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::SkippedToolMissing
-        ) && spec
-            .workflow
-            .tasks
-            .get(&r.key)
-            .map(|t| !t.optional)
-            .unwrap_or(false)
+        // Any non-success terminal status on a required task fails the run,
+        // including a dependency skip, so the status cannot silently read
+        // "completed".
+        !r.status.is_success()
+            && !matches!(
+                r.status,
+                TaskStatus::Planned | TaskStatus::Queued | TaskStatus::Running
+            )
+            && spec
+                .workflow
+                .tasks
+                .get(&r.key)
+                .map(|t| !t.optional)
+                .unwrap_or(false)
     });
 
     let status = if required_failed {
@@ -223,6 +252,14 @@ pub async fn run_static_workflow_in_env(
         tasks,
         findings: findings_count,
     };
+    let mut summary = summary;
+    if !ghidra_errors.is_empty() {
+        summary.native_analysis = format!(
+            "{}; ghidra: {}",
+            summary.native_analysis,
+            ghidra_errors.join("; ")
+        );
+    }
 
     storage::store_versioned(
         ws.root(),
@@ -263,30 +300,35 @@ fn persist_findings(
 }
 
 /// Read the Ghidra export if the deep profile produced one.
+///
+/// Uses [`crate::adapters::ghidra::GhidraAdapter::read_export`], which reports a
+/// malformed or oversized export; the message is collected into `errors` and
+/// recorded in the run summary rather than silently swallowed.
 fn read_ghidra_export(
     run_dir: &Path,
-    _ws_root: &Path,
+    errors: &mut Vec<String>,
 ) -> (
     Option<crate::adapters::ghidra_export::GhidraExport>,
     Option<String>,
 ) {
-    let path = run_dir.join("ctforge_export.json");
-    let Ok(bytes) = std::fs::read(&path) else {
-        return (None, None);
+    let adapter = crate::adapters::ghidra::GhidraAdapter {
+        export_dir: Some(run_dir.to_path_buf()),
+        ..Default::default()
     };
-    let Ok(export) = serde_json::from_slice::<crate::adapters::ghidra_export::GhidraExport>(&bytes)
-    else {
-        return (None, None);
-    };
-    if export.validate().is_err() {
-        return (None, None);
+    match adapter.read_export() {
+        Ok(Some(export)) => {
+            let rel = run_dir
+                .file_name()
+                .map(|n| format!("runs/{}/ctforge_export.json", n.to_string_lossy()))
+                .unwrap_or_default();
+            (Some(export), Some(rel))
+        }
+        Ok(None) => (None, None),
+        Err(msg) => {
+            errors.push(msg);
+            (None, None)
+        }
     }
-    // Workspace-relative reference, derived from the run id directory name.
-    let rel = run_dir
-        .file_name()
-        .map(|n| format!("runs/{}/ctforge_export.json", n.to_string_lossy()))
-        .unwrap_or_default();
-    (Some(export), Some(rel))
 }
 
 fn status_label(status: TaskStatus) -> &'static str {

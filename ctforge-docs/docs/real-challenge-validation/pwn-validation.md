@@ -73,7 +73,7 @@ Native `analysis::elf` output compared with `checksec v2.6.0`:
 | duar | **0** | Correct: fully hardened, no dangerous imports. Honest silence, not a failure. |
 | format-string-0 | 7 | scanf/fgets imports, no canary, non-PIE, partial RELRO, writable .got.plt |
 | blunder | 3 | strcmp/fgets comparison logic, exports |
-| chall | 3 | `system` (High), `read`, non-PIE |
+| chall | 3 | `system` (Medium), `read`, non-PIE |
 | chall(1) | 3 | `read`, no canary, non-PIE |
 | chall(2) | 6 | scanf/fgets, no canary, partial RELRO, writable .got.plt |
 | flagchecker | 6 | `strcpy`/`memcpy`/scanf, no canary, no RELRO, writable .got.plt |
@@ -84,8 +84,9 @@ Spot checks against the source where available:
 - `duar.c` uses `puts`/`strlen` and a 24-bit decode; there is no stack buffer
   overflow and no dangerous input call. CTFORGE reporting **zero** PWN findings
   is the correct answer, not a miss.
-- `chall` imports `system`; CTFORGE flags it **High** with the rationale
-  "invokes a shell with a command string".
+- `chall` imports `system`; CTFORGE flags it **Medium** — a lead, not an
+  exploitability claim — with the rationale "invokes a shell with a command
+  string" and an explicit note that presence is not proof of use.
 
 ## Ghidra deep (duar)
 

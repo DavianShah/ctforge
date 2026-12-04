@@ -693,3 +693,63 @@ fn plan_lists_tasks_without_executing() {
         assert!(t["args"].is_array());
     }
 }
+
+/// Regression: `--profile` must reach the run. Before the v0.2.0 fix the flag
+/// was parsed and discarded, so a user asking for PWN got ELF triage. This
+/// drives the real binary and asserts the PWN profile actually ran.
+#[test]
+fn run_honours_profile_flag() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let mut elf = vec![0u8; 64];
+    elf[0..4].copy_from_slice(b"\x7fELF");
+    elf[4] = 2;
+    elf[5] = 1;
+    elf[6] = 1;
+    elf[16] = 3;
+    elf[18] = 0x3e;
+    let src = base.path().join("synth.elf");
+    std::fs::write(&src, &elf).unwrap();
+    let added = ctforge::storage::add_challenge(&ws, &src, "Synth").unwrap();
+
+    let out = ctforge()
+        .args(["--json", "-w"])
+        .arg(ws.root())
+        .args([
+            "run",
+            &added.challenge.challenge_id.to_string(),
+            "--profile",
+            "pwn.elf-triage",
+        ])
+        .assert()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).expect("valid json");
+    assert_eq!(v["profile"], "pwn.elf-triage", "profile was ignored: {v}");
+    assert_eq!(v["native_analysis"], "analyzed");
+}
+
+/// An unknown profile is a usage error that names the known ids.
+#[test]
+fn unknown_profile_errors_with_known_ids() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let src = base.path().join("a.bin");
+    std::fs::write(&src, b"data").unwrap();
+    let added = ctforge::storage::add_challenge(&ws, &src, "A").unwrap();
+    let assert = ctforge()
+        .args(["-w"])
+        .arg(ws.root())
+        .args([
+            "run",
+            &added.challenge.challenge_id.to_string(),
+            "--profile",
+            "nope",
+        ])
+        .assert()
+        .failure();
+    let err = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+    assert!(err.contains("unknown profile"), "{err}");
+    assert!(err.contains("pwn.elf-triage"), "{err}");
+}

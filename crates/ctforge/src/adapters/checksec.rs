@@ -29,8 +29,6 @@ pub struct Protections {
     pub canary: Option<String>,
     pub nx: Option<String>,
     pub pie: Option<String>,
-    /// True when values came from `--format=json`.
-    pub from_json: bool,
 }
 
 /// The `checksec` adapter.
@@ -131,7 +129,6 @@ fn parse_json(stdout: &str) -> Option<Protections> {
         canary: field("canary"),
         nx: field("nx"),
         pie: field("pie"),
-        from_json: true,
     };
     // Normalize yes/no into descriptive values so reports read the same as the
     // text form.

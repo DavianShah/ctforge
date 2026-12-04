@@ -36,8 +36,8 @@ the export or the captured `stdout.log`. Verified by loading a persisted
    dangerous import) produced zero PWN findings. An eager detector would have
    emitted "no issues found ★" or invented something; CTFORGE stayed silent.
 2. **Imports are not vulnerabilities.** `format-string-0` importing `scanf` is
-   a `Medium` "unbounded input" observation whose text says "presence is not
-   proof of use".
+   a `Low` "unbounded input" observation whose text says "presence is not proof
+   of use"; a single import is not escalated to High.
 3. **Protections are properties.** Each protection finding says it is an
    enabler, "not a vulnerability by itself".
 4. **Function candidates are hints.** The Ghidra rule says the name "is a hint,

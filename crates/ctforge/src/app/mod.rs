@@ -404,8 +404,12 @@ fn plan(cli: &Cli, challenge: &str, profile: Option<&str>) -> Result<CommandOutp
         })?;
     let spec = crate::workflow::profiles::resolve(profile)?;
     let artifact_path = ws.root().join(&revision.relative_path);
-    let plan = crate::workflow::planner::build_plan(&spec.workflow, &artifact_path, ws.root())
-        .map_err(|e| AppError::Storage(StorageError::InvalidPath(e.to_string())))?;
+    let plan = crate::workflow::planner::build_plan(
+        &spec.workflow,
+        &artifact_path,
+        std::path::Path::new(crate::workflow::planner::RUN_DIR_PLACEHOLDER),
+    )
+    .map_err(|e| AppError::Storage(StorageError::InvalidPath(e.to_string())))?;
 
     if cli.json {
         Ok(CommandOutput {

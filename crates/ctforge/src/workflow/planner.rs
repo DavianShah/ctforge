@@ -43,9 +43,10 @@ pub struct Plan {
 /// Adapter invocation resolution for dry-run.
 ///
 /// Uses the real adapter registry and the adapter's own `plan()`, so the argv a
-/// dry-run prints is the argv the executor will run. Only the *display*
-/// executable is resolved separately (PATH/`$GHIDRA_HOME`), which the executor
-/// also happens to rely on.
+/// dry-run prints is the argv the executor will run. The only unavoidable
+/// difference is the per-run directory, which does not exist at plan time:
+/// callers pass [`RUN_DIR_PLACEHOLDER`] so products are shown relative to the
+/// run directory instead of a directory that will not be used.
 fn resolve(
     adapter_id: &str,
     artifact_path: &Path,
@@ -65,9 +66,15 @@ fn resolve(
     (Some(program), args, true)
 }
 
+/// Placeholder for the per-run directory in dry-run argv. A real run uses
+/// `<workspace>/runs/<run-id>/`; the placeholder makes that shape explicit
+/// rather than printing a path the executor would not use.
+pub const RUN_DIR_PLACEHOLDER: &str = "<run-dir>";
+
 /// Build a dry-run plan for a workflow.
 ///
-/// `artifact_path` renders concrete argument vectors. No child process runs.
+/// `artifact_path` renders concrete argument vectors and `cwd` scopes
+/// per-run product paths. No child process runs.
 /// Unknown adapters are still planned (marked `adapter_known: false`) so the
 /// dry-run shows the full graph; a real run would fail on those tasks.
 pub fn build_plan(
@@ -181,6 +188,29 @@ mod tests {
     fn cyclic_workflow_is_not_planned() {
         let w = wf(vec![("a", task("x", &["b"])), ("b", task("x", &["a"]))]);
         assert!(build_plan(&w, Path::new("/tmp/b"), Path::new("/tmp/run")).is_err());
+    }
+
+    #[test]
+    fn ghidra_products_render_under_the_run_dir_placeholder() {
+        let mut t = task("reverse.ghidra-headless", &[]);
+        t.optional = true;
+        let w = wf(vec![("ghidra", t)]);
+        let plan = build_plan(
+            &w,
+            Path::new("/ws/challenges/x/inputs/a"),
+            Path::new(RUN_DIR_PLACEHOLDER),
+        )
+        .unwrap();
+        let args = &plan.tasks[0].args;
+        assert!(
+            args.iter().any(|a| a.starts_with("<run-dir>")),
+            "products must be shown under the run directory: {args:?}"
+        );
+        // The input path itself still appears exactly once, as -import's value.
+        assert_eq!(
+            args.iter().filter(|a| a.contains("challenges/x")).count(),
+            1
+        );
     }
 
     #[test]

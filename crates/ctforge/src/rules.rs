@@ -6,8 +6,9 @@
 //! symbol, function, address or line that triggered it.
 //!
 //! There is no rule pack format, no eval and no dynamic code: rules are typed
-//! Rust functions plus small static tables. Ordering is deterministic (rule id,
-//! then title) so identical facts produce byte-identical findings.
+//! Rust functions plus small static tables. Ordering and evidence identifiers
+//! are deterministic (sorted by rule id, then title); the generated finding
+//! UUIDs and timestamps are not, by design.
 //!
 //! Confidence vocabulary (documented, not numeric):
 //! - `High` — a structural fact read directly from the binary.
@@ -46,6 +47,8 @@ pub struct EvidenceDraft {
     pub raw_ref: Option<String>,
     pub source: String,
     pub detection_quality: DetectionQuality,
+    /// Tool version that produced the evidence, when known (e.g. Ghidra).
+    pub tool_version: Option<String>,
 }
 
 /// Everything rules may look at for one artifact in one run.
@@ -61,6 +64,8 @@ pub struct FactBundle {
     pub ghidra: Option<GhidraExport>,
     /// Ghidra export path (workspace-relative), when present.
     pub ghidra_ref: Option<String>,
+    /// Ghidra version reported by the installed launcher, when known.
+    pub ghidra_version: Option<String>,
 }
 
 /// A dangerous or notable imported function and why it matters.
@@ -74,58 +79,60 @@ struct ImportRule {
 /// Imports whose presence is worth surfacing. Presence is never proof that the
 /// function is reachable or misused; the summary says so.
 const IMPORT_RULES: &[ImportRule] = &[
+    // Severity is a lead-strength, not an exploitability claim. A single
+    // imported symbol says nothing about reachability; the summaries say so.
     ImportRule {
         name: "gets",
         kind: "dangerous_import",
-        severity: Severity::High,
+        severity: Severity::Medium,
         rationale: "gets cannot bound its input and is unsafe by construction",
     },
     ImportRule {
         name: "system",
-        kind: "command_execution",
-        severity: Severity::High,
+        kind: "command_exec_import",
+        severity: Severity::Medium,
         rationale: "system invokes a shell with a command string",
     },
     ImportRule {
         name: "popen",
-        kind: "command_execution",
-        severity: Severity::High,
+        kind: "command_exec_import",
+        severity: Severity::Medium,
         rationale: "popen invokes a shell with a command string",
     },
     ImportRule {
         name: "execve",
-        kind: "command_execution",
-        severity: Severity::Medium,
+        kind: "command_exec_import",
+        severity: Severity::Low,
         rationale: "execve launches a program directly",
     },
     ImportRule {
         name: "strcpy",
         kind: "unbounded_copy",
-        severity: Severity::Medium,
+        severity: Severity::Low,
         rationale: "strcpy copies without a length bound",
     },
     ImportRule {
         name: "strcat",
         kind: "unbounded_copy",
-        severity: Severity::Medium,
+        severity: Severity::Low,
         rationale: "strcat appends without a length bound",
     },
     ImportRule {
         name: "sprintf",
         kind: "unbounded_copy",
-        severity: Severity::Medium,
+        severity: Severity::Low,
         rationale: "sprintf writes formatted output without a length bound",
     },
     ImportRule {
         name: "__isoc99_scanf",
         kind: "unbounded_input",
-        severity: Severity::Medium,
+        severity: Severity::Low,
         rationale: "scanf-family conversions such as %s have no width bound",
     },
     ImportRule {
         name: "scanf",
         kind: "unbounded_input",
-        severity: Severity::Medium,
+        severity: Severity::Low,
         rationale: "scanf-family conversions such as %s have no width bound",
     },
     ImportRule {
@@ -188,7 +195,12 @@ pub fn evaluate(facts: &FactBundle) -> Vec<RuleOutcome> {
         structure_rules(elf, &mut out);
     }
     if let Some(ghidra) = &facts.ghidra {
-        ghidra_rules(ghidra, facts.ghidra_ref.as_deref(), &mut out);
+        ghidra_rules(
+            ghidra,
+            facts.ghidra_ref.as_deref(),
+            facts.ghidra_version.as_deref(),
+            &mut out,
+        );
     }
     string_rules(facts, &mut out);
     out.sort_by(|a, b| (a.rule_id, &a.title).cmp(&(b.rule_id, &b.title)));
@@ -205,20 +217,24 @@ fn elf_evidence(name: &str) -> EvidenceDraft {
         raw_ref: None,
         source: "native.elf".to_string(),
         detection_quality: DetectionQuality::ExactMagic,
+        tool_version: None,
     }
 }
 
 fn protection_rules(elf: &ElfFacts, out: &mut Vec<RuleOutcome>) {
+    // Protection facts are read from the ELF header and program headers, not
+    // from bytes at a single offset. A typed RuleMatch carrying the field and
+    // its value is honest about that; a fabricated byte range would not be.
     let structural = |what: &str, detail: String| EvidenceDraft {
         evidence_type: EvidenceType::RuleMatch,
-        location: EvidenceLocation::ByteRange {
-            offset: 0,
-            length: 0,
+        location: EvidenceLocation::Symbol {
+            name: format!("ELF:{what}"),
         },
         excerpt: Some(format!("{what}: {detail}")),
         raw_ref: None,
         source: "native.elf".to_string(),
         detection_quality: DetectionQuality::ExactMagic,
+        tool_version: None,
     };
 
     if elf.nx == Some(false) {
@@ -237,18 +253,39 @@ fn protection_rules(elf: &ElfFacts, out: &mut Vec<RuleOutcome>) {
         });
     }
 
+    // Canary detection reads `.dynsym` imports. A statically linked binary has
+    // none regardless of whether it was built with stack protection, so the
+    // fact is genuinely unknown there — report it as such, not as "absent".
     if !elf.canary {
+        let (confidence, summary) = if elf.statically_linked {
+            (
+                Confidence::Low,
+                "No __stack_chk_fail import was found, but the binary is statically \
+                 linked so dynamic imports cannot answer whether a canary is present. \
+                 Treat canary status as unknown; check the disassembly."
+                    .to_string(),
+            )
+        } else {
+            (
+                Confidence::High,
+                "No reference to __stack_chk_fail was found, so stack overflows are \
+                 not detected by the compiler. A canary's absence only makes a buffer \
+                 overflow easier to exploit if one exists."
+                    .to_string(),
+            )
+        };
         out.push(RuleOutcome {
             rule_id: "elf.protection.no_canary",
             category: "pwn",
             kind: "security_feature",
-            title: "No stack canary".into(),
-            summary: "No reference to __stack_chk_fail was found, so stack overflows \
-                      are not detected by the compiler. A canary's absence only makes \
-                      a buffer overflow easier to exploit if one exists."
-                .into(),
+            title: if elf.statically_linked {
+                "Stack canary unknown (static binary)".into()
+            } else {
+                "No stack canary".into()
+            },
+            summary,
             severity: Severity::Low,
-            confidence: Confidence::High,
+            confidence,
             evidence: vec![structural("imports", "__stack_chk_fail absent".into())],
         });
     }
@@ -309,6 +346,7 @@ fn protection_rules(elf: &ElfFacts, out: &mut Vec<RuleOutcome>) {
                 raw_ref: None,
                 source: "native.elf".into(),
                 detection_quality: DetectionQuality::ExactMagic,
+                tool_version: None,
             }],
         });
     }
@@ -321,7 +359,7 @@ fn import_rules(elf: &ElfFacts, out: &mut Vec<RuleOutcome>) {
             out.push(RuleOutcome {
                 rule_id: match rule.kind {
                     "dangerous_import" => "elf.import.dangerous_function",
-                    "command_execution" => "elf.import.command_execution",
+                    "command_exec_import" => "elf.import.command_execution",
                     "unbounded_copy" => "elf.import.unbounded_copy",
                     "unbounded_input" => "elf.import.unbounded_input",
                     _ => "elf.import.input_handling",
@@ -417,6 +455,7 @@ fn structure_rules(elf: &ElfFacts, out: &mut Vec<RuleOutcome>) {
                     raw_ref: None,
                     source: "native.elf".into(),
                     detection_quality: DetectionQuality::ExactMagic,
+                    tool_version: None,
                 })
                 .collect(),
         });
@@ -452,6 +491,7 @@ fn structure_rules(elf: &ElfFacts, out: &mut Vec<RuleOutcome>) {
                     raw_ref: None,
                     source: "native.elf".into(),
                     detection_quality: DetectionQuality::ExactMagic,
+                    tool_version: None,
                 })
                 .collect(),
         });
@@ -471,20 +511,26 @@ fn structure_rules(elf: &ElfFacts, out: &mut Vec<RuleOutcome>) {
             confidence: Confidence::High,
             evidence: vec![EvidenceDraft {
                 evidence_type: EvidenceType::RuleMatch,
-                location: EvidenceLocation::ByteRange {
-                    offset: 0,
-                    length: 0,
+                location: EvidenceLocation::Symbol {
+                    name: "ELF:PT_INTERP".into(),
                 },
                 excerpt: Some("no PT_INTERP / DT_NEEDED".into()),
                 raw_ref: None,
                 source: "native.elf".into(),
                 detection_quality: DetectionQuality::ExactMagic,
+                tool_version: None,
             }],
         });
     }
 }
 
-fn ghidra_rules(export: &GhidraExport, raw_ref: Option<&str>, out: &mut Vec<RuleOutcome>) {
+fn ghidra_rules(
+    export: &GhidraExport,
+    raw_ref: Option<&str>,
+    version: Option<&str>,
+    out: &mut Vec<RuleOutcome>,
+) {
+    let tool_version = version.map(str::to_string);
     let candidates: Vec<&crate::adapters::ghidra_export::GhidraFunction> = export
         .functions
         .iter()
@@ -518,6 +564,7 @@ fn ghidra_rules(export: &GhidraExport, raw_ref: Option<&str>, out: &mut Vec<Rule
                     raw_ref: raw_ref.map(str::to_string),
                     source: "reverse.ghidra-headless".into(),
                     detection_quality: DetectionQuality::ToolReported,
+                    tool_version: tool_version.clone(),
                 })
                 .collect(),
         });
@@ -547,6 +594,7 @@ fn ghidra_rules(export: &GhidraExport, raw_ref: Option<&str>, out: &mut Vec<Rule
                     raw_ref: raw_ref.map(str::to_string),
                     source: "reverse.ghidra-headless".into(),
                     detection_quality: DetectionQuality::ToolReported,
+                    tool_version: tool_version.clone(),
                 })
                 .collect(),
         });
@@ -591,6 +639,7 @@ fn string_rules(facts: &FactBundle, out: &mut Vec<RuleOutcome>) {
                 raw_ref: raw_ref.clone(),
                 source: "bin.strings".into(),
                 detection_quality: DetectionQuality::ToolReported,
+                tool_version: None,
             })
             .collect(),
     });
@@ -635,7 +684,7 @@ pub fn materialize(
                 raw_ref: draft.raw_ref,
                 provenance: EvidenceProvenance {
                     source: draft.source,
-                    tool_version: None,
+                    tool_version: draft.tool_version,
                     detection_quality: Some(draft.detection_quality),
                 },
             });
@@ -731,7 +780,9 @@ mod tests {
             .find(|o| o.title.contains("gets"))
             .expect("gets rule fired");
         assert_eq!(gets.rule_id, "elf.import.dangerous_function");
-        assert_eq!(gets.severity, Severity::High);
+        // Severity is a lead, not an exploitability claim: a single import caps
+        // at Medium; confidence is High because the import is a structural fact.
+        assert_eq!(gets.severity, Severity::Medium);
         assert_eq!(gets.confidence, Confidence::High);
         assert!(gets.summary.contains("not proof"));
         assert!(matches!(
@@ -772,17 +823,50 @@ mod tests {
     }
 
     #[test]
+    fn static_binary_canary_is_unknown_not_absent() {
+        let mut f = elf();
+        f.statically_linked = true;
+        f.interpreter = None;
+        let outcomes = evaluate(&bundle(Some(f)));
+        let canary = outcomes
+            .iter()
+            .find(|o| o.rule_id == "elf.protection.no_canary")
+            .expect("canary rule still fires with unknown status");
+        assert_eq!(canary.confidence, Confidence::Low);
+        assert!(canary.title.contains("unknown"), "{}", canary.title);
+        assert!(canary.summary.contains("unknown"));
+    }
+
+    #[test]
+    fn protection_evidence_names_the_elf_field() {
+        let outcomes = evaluate(&bundle(Some(elf())));
+        let no_pie = outcomes
+            .iter()
+            .find(|o| o.rule_id == "elf.protection.no_pie")
+            .unwrap();
+        // No fabricated byte range; the field name is the location.
+        match &no_pie.evidence[0].location {
+            EvidenceLocation::Symbol { name } => assert!(name.starts_with("ELF:")),
+            other => panic!("unexpected location {other:?}"),
+        }
+    }
+
+    #[test]
     fn no_facts_yields_no_findings() {
         assert!(evaluate(&bundle(None)).is_empty());
     }
 
     #[test]
-    fn ordering_is_deterministic() {
-        let a = evaluate(&bundle(Some(elf())));
-        let b = evaluate(&bundle(Some(elf())));
-        let ids_a: Vec<_> = a.iter().map(|o| (o.rule_id, o.title.clone())).collect();
-        let ids_b: Vec<_> = b.iter().map(|o| (o.rule_id, o.title.clone())).collect();
-        assert_eq!(ids_a, ids_b);
+    fn ordering_is_deterministic_and_sorted() {
+        let outcomes = evaluate(&bundle(Some(elf())));
+        assert!(outcomes.len() > 1, "need several outcomes to test ordering");
+        // The result must be sorted by (rule_id, title): removing the sort would
+        // reorder it, because rule groups are pushed in a different order.
+        for pair in outcomes.windows(2) {
+            let a = (pair[0].rule_id, &pair[0].title);
+            let b = (pair[1].rule_id, &pair[1].title);
+            assert!(a <= b, "not sorted: {a:?} then {b:?}");
+        }
     }
 
     #[test]
