@@ -763,3 +763,61 @@ Network access is available in this environment; `Cargo.lock` is committed.
 - Files changed: `docs/11-implementation-tasks.md`.
 - Remaining issues: to ship, the owner should (1) run `cargo audit`, (2) build
   in a fresh container, (3) `git tag v0.1.0` when satisfied.
+
+---
+
+## Release blocker remediation sprint (post-audit)
+
+Addresses B1/B2/B3 and the security findings from the release-readiness audit.
+
+### B1 — Non-hermetic run test (FIXED, commit 11a4a09)
+- Root cause: `run::tests::run_executes_workflow_and_persists_records` asserted the
+  required `identify` task succeeded, which needs a host `file`. With `env_clear()`,
+  `Command` resolves bare names via the *child's* PATH or the default system PATH
+  (never the parent's) — so a fake `file` on the parent PATH never helped, and a
+  slim image without `file` failed the test.
+- Fix: added `run_static_workflow_in_env` (public `run_static_workflow` passes an
+  empty env — production unchanged). Tests inject an explicit child PATH pointing
+  at a deterministic fake `file`. Added `run_without_file_tool_fails_required_but_persists`
+  and made the CLI run test assert structure/persistence, not tool presence.
+- Also fixed a real semantic gap: a *required* tool missing (`skipped_tool_missing`)
+  now fails the run instead of reporting "completed".
+- Verified: clean `rust:1.95-slim` container (no `file`) — all tests pass.
+
+### B2 — Ghidra integration (VALIDATED, commit 2a04b83)
+- Downloaded and ran a real Ghidra. Ghidra 12.2 requires Java 25 (not present);
+  used **Ghidra 11.4.2** (Java 21, Jython 2.7.4).
+- Found two real bugs the structural tests missed:
+  1. `ctforge_export.py` used PyGhidra-only APIs (`os.makedirs(exist_ok=...)`,
+     `@runtime PyGhidra`) → failed under stock Ghidra. Rewrote to run under
+     Jython 2.7 and PyGhidra.
+  2. The adapter's `plan()` omitted `-postScript`, so analysis never exported
+     JSON; and it referenced a project dir that didn't exist. Added
+     `script_path`/`export_dir`, emit `-postScript <script> <out> <v>`, and
+     create the project location.
+- Verified end-to-end: real `analyzeHeadless` → 18 functions/12 exports →
+  validates against `GhidraExport`. Committed the real export as a fixture and
+  added a gated E2E integration test (`GHIDRA_HOME`/`JAVA_HOME`/`GF_TEST_ELF`).
+
+### B3 — Missing CLI commands (IMPLEMENTED, commit 8bc5aba)
+- `tools list` / `tools check` / `tools info` via a built-in registry with bounded
+  version probes; `config show` / `config validate` (reuses diagnostics);
+  `challenge remove [--purge]` with containment checks (refuses without `--purge`
+  when artifacts exist; purge requires the target be a direct child of the
+  canonical `challenges/` dir). JSON output stays valid.
+
+### Security findings (commit df94632)
+- #3 execution_class advisory: added `ExecutionClass::most_restrictive`; the run
+  executor applies it so a task declared dynamic cannot be downgraded to static;
+  the static-only runner refuses it. Regression test added.
+- #1/#2 UUID-path reads / TOCTOU: routed `runs/` and `challenges/` scans through
+  `resolve_within` and skip symlinked entries that escape the workspace.
+- #4 descendant cleanup: added a regression test proving a grandchild in the same
+  process group is killed on timeout; `setsid` escape documented as accepted residual.
+
+### Verification
+- Host: fmt / clippy --all-features -D warnings / check --all-features /
+  test --all-features (202 passed) / build --release — all OK.
+- Clean container `rust:1.95-slim` (no `file`): fmt/clippy/check/release-build OK;
+  tests all pass.
+- `cargo audit`: 0 vulnerabilities, 0 warnings.
