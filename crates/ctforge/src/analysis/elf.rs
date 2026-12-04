@@ -957,6 +957,69 @@ mod tests {
         let _ = analyze_bytes(&d);
     }
 
+    /// Build an ELF64 whose only relocation links to a symbol table whose
+    /// `sh_offset` is near `u64::MAX`. The relocation's symbol index is non-zero,
+    /// so the parser reaches `symtab.offset + sym_idx * sym_entsize` — the exact
+    /// expression that used to panic on overflow. It must now be a silent skip
+    /// (typed handling), never a panic.
+    fn crafted_reloc_into_huge_symtab() -> Vec<u8> {
+        let shoff = 0x1000u64;
+        let shentsize = 64u64;
+        let shnum = 4u16;
+        let mut v = vec![0u8; 0x1000 + (shnum as usize) * 64 + 0x100];
+        v[0..4].copy_from_slice(b"\x7fELF");
+        v[4] = 2;
+        v[5] = 1;
+        v[6] = 1;
+        v[16] = 3; // ET_DYN
+        v[18] = 0x3e;
+        v[40..48].copy_from_slice(&shoff.to_le_bytes());
+        v[58..60].copy_from_slice(&(shentsize as u16).to_le_bytes());
+        v[60..62].copy_from_slice(&shnum.to_le_bytes());
+
+        let sec = |i: usize| shoff as usize + i * 64;
+        let set = |v: &mut [u8], at: usize, bytes: [u8; 8]| v[at..at + 8].copy_from_slice(&bytes);
+
+        // Section 1: SHT_SYMTAB with an offset that overflows when indexed.
+        let s1 = sec(1);
+        v[s1 + 4..s1 + 8].copy_from_slice(&2u32.to_le_bytes()); // SHT_SYMTAB
+        set(&mut v, s1 + 24, (u64::MAX - 8).to_le_bytes()); // sh_offset
+        set(&mut v, s1 + 32, 24u64.to_le_bytes()); // sh_size
+        v[s1 + 40..s1 + 44].copy_from_slice(&2u32.to_le_bytes()); // sh_link -> strtab
+        set(&mut v, s1 + 56, 24u64.to_le_bytes()); // sh_entsize
+
+        // Section 2: SHT_STRTAB (valid).
+        let s2 = sec(2);
+        v[s2 + 4..s2 + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
+        set(&mut v, s2 + 24, 0x100u64.to_le_bytes());
+        set(&mut v, s2 + 32, 0x100u64.to_le_bytes());
+
+        // Section 3: SHT_RELA linking to the hostile symtab.
+        let s3 = sec(3);
+        v[s3 + 4..s3 + 8].copy_from_slice(&SHT_RELA.to_le_bytes());
+        set(&mut v, s3 + 24, 0x200u64.to_le_bytes()); // sh_offset
+        set(&mut v, s3 + 32, 24u64.to_le_bytes()); // sh_size
+        v[s3 + 40..s3 + 44].copy_from_slice(&1u32.to_le_bytes()); // sh_link -> symtab
+        set(&mut v, s3 + 56, 24u64.to_le_bytes()); // sh_entsize
+
+        // One relocation: r_offset, then r_info with sym index 1, type 7.
+        set(&mut v, 0x200, 0x4000u64.to_le_bytes());
+        let info = (1u64 << 32) | 7;
+        set(&mut v, 0x208, info.to_le_bytes());
+        v
+    }
+
+    #[test]
+    fn relocation_into_overflowing_symtab_is_skipped_not_panicking() {
+        // Debug builds enable overflow checks, so a raw `+`/`*` here would panic.
+        let facts = analyze_bytes(&crafted_reloc_into_huge_symtab())
+            .expect("must return a typed result, not panic");
+        assert!(
+            facts.relocations.is_empty(),
+            "an unresolvable symbol must be skipped, not fabricated"
+        );
+    }
+
     #[test]
     fn real_binary_if_present() {
         // Linux CI always has /bin/sh; if it is genuinely absent the test still

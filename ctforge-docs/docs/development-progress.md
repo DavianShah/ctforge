@@ -922,7 +922,7 @@ Baseline before this milestone: 235 tests, fmt/check/clippy clean. Full audit in
 
 - `cargo fmt --check`, `cargo check --all-targets --all-features`,
   `cargo clippy --all-targets --all-features -D warnings`: pass.
-- `cargo test --all-features`: **267 passed, 0 failed** (was 235).
+- `cargo test --all-features`: **281 passed, 0 failed** (was 235).
 - Real corpus: 8 binaries, protections agree with checksec 8/8; findings match
   ground truth, including correct silence on the hardened `duar`.
 - Deep profile on `duar` with Ghidra 12.1.2: 6/6 tasks succeeded, export

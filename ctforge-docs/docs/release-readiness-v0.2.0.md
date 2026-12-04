@@ -17,9 +17,9 @@ those are owner actions, per project policy.
 | Formatting | `cargo fmt --all -- --check` | pass |
 | Check | `cargo check --workspace --all-targets --all-features` | pass |
 | Clippy | `cargo clippy --workspace --all-targets --all-features -D warnings` | pass |
-| Tests | `cargo test --workspace --all-features` | **280 passed, 0 failed** (3 Ghidra-gated ignored) |
+| Tests | `cargo test --workspace --all-features` | **281 passed, 0 failed** (3 Ghidra-gated ignored) |
 | Release build | `cargo build --release` | pass |
-| Clean checkout | `git archive HEAD` → fresh dir, `cargo test --workspace` | **280 passed** |
+| Clean checkout | `git archive HEAD` → fresh dir, `cargo test --workspace` | **281 passed** |
 | Dependency audit | `cargo audit` (offline, 1597 advisories) | 0 vulnerabilities |
 
 Note on `cargo audit`: the advisory DB refresh failed with a network reset, so the
@@ -66,6 +66,9 @@ Two independent reviews were run against the change.
     budgets; same input now tens of ms at a few MB.
   - Debug-build overflow panics → checked arithmetic throughout.
   - Unbounded export read → 64 MiB cap.
+  - Overflow regression test now drives the exact path that panicked
+    (relocation → symbol table at `u64::MAX-8`); verified to fail with the fix
+    reverted and pass with it applied.
   - **Independently re-verified** by the reviewer, who re-ran the original PoCs
     against the patched tree rather than trusting the fix summary (debug build):
     memory amplification 6.6 GB / 21 s → 16 MB / 92 ms; relocation spin 24.5 s →
