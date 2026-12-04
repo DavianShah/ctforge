@@ -9,10 +9,15 @@
 # is a single JSON document with a `schema_version` so the adapter can detect
 # incompatible exports.
 #
-# Compatible with Ghidra 11.x (Jython / PyGhidra-style flat API).
+# Runtime: written to run under Ghidra's bundled Jython 2.7 *and* PyGhidra
+# (Python 3). It deliberately avoids Python-3-only syntax/APIs (e.g.
+# `os.makedirs(exist_ok=...)`, f-strings) so it works under stock Ghidra
+# without a separately installed PyGhidra environment.
+#
+# Validated against Ghidra 11.4.2 (Jython 2.7.4). See
+# ctforge-docs/docs/release-readiness-audit for the validation record.
 
 # @category CTFORGE
-# @runtime PyGhidra
 
 import json
 import os
@@ -28,6 +33,17 @@ def get_argument(index, default=None):
         return getScriptArgs()[index]
     except Exception:
         return default
+
+
+def ensure_dir(path):
+    """Create a directory, tolerating an existing one (no `exist_ok` in Py2)."""
+    if path and not os.path.isdir(path):
+        try:
+            os.makedirs(path)
+        except OSError:
+            # Race: another thread created it between isdir and makedirs.
+            if not os.path.isdir(path):
+                raise
 
 
 def function_info(func):
@@ -88,12 +104,13 @@ def main():
         "exports": exported_symbols(),
     }
 
-    out_dir = os.path.dirname(os.path.abspath(out_path))
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-    with open(out_path, "w") as handle:
+    ensure_dir(os.path.dirname(os.path.abspath(out_path)))
+    handle = open(out_path, "w")
+    try:
         json.dump(payload, handle, indent=2, sort_keys=True)
         handle.write("\n")
+    finally:
+        handle.close()
 
     print("ctforge_export: wrote %d functions to %s" % (len(functions), out_path))
 

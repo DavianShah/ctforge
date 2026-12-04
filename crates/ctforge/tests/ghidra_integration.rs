@@ -53,3 +53,69 @@ fn absent_ghidra_is_none() {
     }
     assert!(resolved().is_none());
 }
+
+/// Full end-to-end: build a real ELF, run the adapter's exact planned invocation
+/// through the process runner against a real Ghidra install, and validate the
+/// produced export against the Rust schema. Runs only with `GHIDRA_HOME` +
+/// `JAVA_HOME` set and `GF_TEST_ELF` (a real ELF path) provided.
+///
+/// ```text
+/// GHIDRA_HOME=/opt/ghidra JAVA_HOME=... GF_TEST_ELF=/path/to/elf \
+///   cargo test --test ghidra_integration -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "requires a real Ghidra install (GHIDRA_HOME, JAVA_HOME) and GF_TEST_ELF"]
+fn ghidra_endtoend_produces_schema_valid_export() {
+    use ctforge::adapters::ghidra_export::GhidraExport;
+    use ctforge::runtime::ProcessRunner;
+
+    let gh = std::env::var("GHIDRA_HOME").expect("GHIDRA_HOME required");
+    let elf = std::env::var("GF_TEST_ELF").expect("GF_TEST_ELF (a real ELF path) required");
+    let headless = PathBuf::from(&gh).join("support/analyzeHeadless");
+
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("repo root")
+        .join("scripts/ghidra/ctforge_export.py");
+    assert!(
+        script.is_file(),
+        "export script missing: {}",
+        script.display()
+    );
+
+    let export_dir = tempfile::tempdir().unwrap();
+    let adapter = GhidraAdapter {
+        analyze_headless: Some(headless),
+        script_path: Some(script),
+        export_dir: Some(export_dir.path().to_path_buf()),
+    };
+    let mut spec = adapter.plan(std::path::Path::new(&elf), std::path::Path::new("/tmp"));
+    spec.timeout = std::time::Duration::from_secs(600);
+    // Provide the JDK/PATH Ghidra needs (the child env is otherwise empty).
+    if let Ok(java) = std::env::var("JAVA_HOME") {
+        spec.env.insert("JAVA_HOME".into(), java.into());
+    }
+    spec.env.insert(
+        "PATH".into(),
+        std::env::var("PATH")
+            .unwrap_or_else(|_| "/usr/bin:/bin".into())
+            .into(),
+    );
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let out = rt
+        .block_on(ProcessRunner::static_only().run(&spec))
+        .expect("runner");
+    assert!(!out.timed_out, "analysis timed out");
+
+    let export_path = adapter.export_path(std::path::Path::new(&elf));
+    let raw = std::fs::read_to_string(&export_path)
+        .unwrap_or_else(|e| panic!("export not produced at {}: {e}", export_path.display()));
+    let parsed: GhidraExport = serde_json::from_str(&raw).expect("export deserializes");
+    parsed.validate().expect("export validates against schema");
+    assert!(!parsed.functions.is_empty(), "analysis found functions");
+}

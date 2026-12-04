@@ -1,0 +1,203 @@
+{
+  "compiler": "gcc", 
+  "exports": [
+    {
+      "address": "00104000", 
+      "name": "data_start"
+    }, 
+    {
+      "address": "00104010", 
+      "name": "completed.0"
+    }, 
+    {
+      "address": "0010119c", 
+      "name": "_fini"
+    }, 
+    {
+      "address": "00104008", 
+      "name": "__dso_handle"
+    }, 
+    {
+      "address": "00102000", 
+      "name": "_IO_stdin_used"
+    }, 
+    {
+      "address": "00104018", 
+      "name": "_end"
+    }, 
+    {
+      "address": "00101060", 
+      "name": "_start"
+    }, 
+    {
+      "address": "00101166", 
+      "name": "main"
+    }, 
+    {
+      "address": "00101149", 
+      "name": "check"
+    }, 
+    {
+      "address": "00101000", 
+      "name": "_init"
+    }, 
+    {
+      "address": "00101140", 
+      "name": "frame_dummy"
+    }, 
+    {
+      "address": "00101100", 
+      "name": "__do_global_dtors_aux"
+    }
+  ], 
+  "functions": [
+    {
+      "address": "00101000", 
+      "calling_convention": "__stdcall", 
+      "is_external": false, 
+      "is_thunk": false, 
+      "name": "_init", 
+      "size": 27
+    }, 
+    {
+      "address": "00101020", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": false, 
+      "name": "FUN_00101020", 
+      "size": 12
+    }, 
+    {
+      "address": "00101040", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": false, 
+      "name": "FUN_00101040", 
+      "size": 10
+    }, 
+    {
+      "address": "00101050", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": true, 
+      "name": "puts", 
+      "size": 10
+    }, 
+    {
+      "address": "00101060", 
+      "calling_convention": "processEntry", 
+      "is_external": false, 
+      "is_thunk": false, 
+      "name": "_start", 
+      "size": 38
+    }, 
+    {
+      "address": "00101090", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": false, 
+      "name": "deregister_tm_clones", 
+      "size": 34
+    }, 
+    {
+      "address": "001010c0", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": false, 
+      "name": "register_tm_clones", 
+      "size": 51
+    }, 
+    {
+      "address": "00101100", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": false, 
+      "name": "__do_global_dtors_aux", 
+      "size": 54
+    }, 
+    {
+      "address": "00101140", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": true, 
+      "name": "frame_dummy", 
+      "size": 9
+    }, 
+    {
+      "address": "00101149", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": false, 
+      "name": "check", 
+      "size": 29
+    }, 
+    {
+      "address": "00101166", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": false, 
+      "name": "main", 
+      "size": 51
+    }, 
+    {
+      "address": "0010119c", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": false, 
+      "name": "_fini", 
+      "size": 13
+    }, 
+    {
+      "address": "00105000", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": true, 
+      "name": "__libc_start_main", 
+      "size": 1
+    }, 
+    {
+      "address": "00105008", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": true, 
+      "name": "_ITM_deregisterTMCloneTable", 
+      "size": 1
+    }, 
+    {
+      "address": "00105010", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": true, 
+      "name": "puts", 
+      "size": 1
+    }, 
+    {
+      "address": "00105018", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": true, 
+      "name": "__gmon_start__", 
+      "size": 1
+    }, 
+    {
+      "address": "00105020", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": true, 
+      "name": "_ITM_registerTMCloneTable", 
+      "size": 1
+    }, 
+    {
+      "address": "00105028", 
+      "calling_convention": "unknown", 
+      "is_external": false, 
+      "is_thunk": true, 
+      "name": "__cxa_finalize", 
+      "size": 1
+    }
+  ], 
+  "image_base": "00100000", 
+  "language": "x86:LE:64:default", 
+  "program_name": "gh_target", 
+  "schema_version": 1
+}

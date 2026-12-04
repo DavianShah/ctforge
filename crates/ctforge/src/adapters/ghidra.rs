@@ -32,6 +32,13 @@ pub const GHIDRA_HOME_VAR: &str = "GHIDRA_HOME";
 pub struct GhidraAdapter {
     /// Explicit path to `analyzeHeadless`. Overrides `GHIDRA_HOME`.
     pub analyze_headless: Option<PathBuf>,
+    /// Path to the export post-script. When set, the invocation includes
+    /// `-postScript <script> <output> <schema_version>` so analysis produces
+    /// structured JSON. When `None`, only analysis runs (legacy behavior).
+    pub script_path: Option<PathBuf>,
+    /// Directory to write the export JSON into (per-execution). Defaults to the
+    /// project location when unset.
+    pub export_dir: Option<PathBuf>,
 }
 
 impl GhidraAdapter {
@@ -49,6 +56,15 @@ impl GhidraAdapter {
         } else {
             None
         }
+    }
+
+    /// The export JSON path this adapter will request from the post-script.
+    pub fn export_path(&self, input_path: &Path) -> PathBuf {
+        let base = self
+            .export_dir
+            .clone()
+            .unwrap_or_else(|| unique_project_location(input_path));
+        base.join("ctforge_export.json")
     }
 }
 
@@ -75,24 +91,34 @@ impl ToolAdapter for GhidraAdapter {
             .unwrap_or_else(|| PathBuf::from("analyzeHeadless"));
 
         // Unique project directory per execution, avoiding Ghidra project-lock
-        // collisions. The location is derived from the input; the name carries a
-        // process-id + nanosecond id so concurrent runs of the same binary never
-        // share a project.
+        // collisions. The name carries a process-id + nanosecond id so concurrent
+        // runs of the same binary never share a project. analyzeHeadless requires
+        // the project *location* directory to exist, so create it now.
         let project_location = unique_project_location(input_path);
+        let _ = std::fs::create_dir_all(&project_location);
         let project_name = format!("ctforge-{}", project_id(input_path));
 
         // Documented analyzeHeadless usage:
         //   analyzeHeadless <project_location> <project_name> -import <file> ...
-        let mut spec = InvocationSpec::new(
-            program,
-            vec![
-                project_location.into(),
-                project_name.into(),
-                OsString::from("-import"),
-                input_path.as_os_str().to_os_string(),
-                OsString::from("-overwrite"),
-            ],
-        );
+        let mut args = vec![
+            OsString::from(&project_location),
+            OsString::from(&project_name),
+            OsString::from("-import"),
+            input_path.as_os_str().to_os_string(),
+            OsString::from("-overwrite"),
+        ];
+
+        // When a post-script is configured, request the structured JSON export:
+        //   -postScript <script> <output_json> <schema_version>
+        if let Some(script) = &self.script_path {
+            let output = self.export_path(input_path);
+            args.push(OsString::from("-postScript"));
+            args.push(script.as_os_str().to_os_string());
+            args.push(output.as_os_str().to_os_string());
+            args.push(OsString::from(crate::domain::SCHEMA_VERSION.to_string()));
+        }
+
+        let mut spec = InvocationSpec::new(program, args);
         spec.label = "reverse.ghidra-headless".to_string();
         spec.timeout = Duration::from_secs(600);
         spec.stdout_limit_bytes = 8 * 1024 * 1024;
@@ -199,6 +225,7 @@ mod tests {
     fn resolve_missing_install_is_none() {
         let adapter = GhidraAdapter {
             analyze_headless: Some(PathBuf::from("/no/such/analyzeHeadless")),
+            ..Default::default()
         };
         assert_eq!(adapter.resolve_executable(), None);
     }
@@ -211,6 +238,7 @@ mod tests {
         make_exec(&headless);
         let adapter = GhidraAdapter {
             analyze_headless: Some(headless.clone()),
+            ..Default::default()
         };
         assert_eq!(adapter.resolve_executable(), Some(headless));
     }
@@ -233,6 +261,49 @@ mod tests {
         let out = GhidraAdapter::default().parse(&outcome);
         assert!(out.limitation.as_deref().unwrap().contains("timed out"));
         assert_eq!(out.raw_stdout, "log\n");
+    }
+
+    #[test]
+    fn plan_without_script_has_no_postscript() {
+        let adapter = GhidraAdapter::default();
+        let spec = adapter.plan(Path::new("/tmp/a.bin"), Path::new("/tmp"));
+        assert!(!spec.args.iter().any(|a| a == "-postScript"));
+    }
+
+    #[test]
+    fn plan_with_script_requests_json_export() {
+        let adapter = GhidraAdapter {
+            script_path: Some(PathBuf::from("/opt/ctforge/ctforge_export.py")),
+            export_dir: Some(PathBuf::from("/tmp/run1")),
+            ..Default::default()
+        };
+        let spec = adapter.plan(Path::new("/tmp/a.bin"), Path::new("/tmp"));
+        let args: Vec<String> = spec
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        let idx = args
+            .iter()
+            .position(|a| a == "-postScript")
+            .expect("postScript");
+        assert_eq!(args[idx + 1], "/opt/ctforge/ctforge_export.py");
+        assert_eq!(args[idx + 2], "/tmp/run1/ctforge_export.json");
+        assert_eq!(args[idx + 3], crate::domain::SCHEMA_VERSION.to_string());
+        // Still an argument vector, never a shell.
+        assert_ne!(spec.program, PathBuf::from("sh"));
+    }
+
+    #[test]
+    fn export_path_uses_export_dir_when_set() {
+        let adapter = GhidraAdapter {
+            export_dir: Some(PathBuf::from("/tmp/exports")),
+            ..Default::default()
+        };
+        assert_eq!(
+            adapter.export_path(Path::new("/tmp/a.bin")),
+            PathBuf::from("/tmp/exports/ctforge_export.json")
+        );
     }
 
     #[cfg(unix)]
