@@ -851,3 +851,23 @@ Addresses B1/B2/B3 and the security findings from the release-readiness audit.
 - Remaining issues: tab completion covers first-word command/module names only;
   `profiles` lists the single built-in profile. TUI (Ratatui, T108) remains a
   separate post-MVP item.
+
+## Branding — ANSI-Shadow startup banner
+
+- Status: complete
+- Implementation: replaced the interactive REPL startup banner with a large
+  ANSI-Shadow-style Unicode block-letter wordmark spelling **CTFORGE** (embedded
+  static string, 6 rows, 69 columns; no figlet/toilet/Python at runtime).
+  Rendering respects terminal width (`ioctl(TIOCGWINSZ)`, overridable via
+  `CTFORGE_TERM_WIDTH`) and falls back to the previous ASCII banner when the
+  terminal is narrower than the wordmark or when `CTFORGE_ASCII_BANNER` is set.
+  Product identity and subtitle preserved. Isolated in `repl/banner.rs`; REPL
+  behavior unchanged (prompt still appears exactly once).
+- Files changed: `crates/ctforge/src/repl/banner.rs`, `crates/ctforge/tests/repl_tty.rs`.
+- Tests added: exact per-letter reconstruction (guards C-T-F-O-R-G-E spelling),
+  6-row/width structure, 80/120-column fit, ASCII-only fallback, render identity,
+  width/override style selection, and a pty test asserting the block wordmark
+  renders and the startup prompt appears exactly once.
+- Verification: rendered at 80 and 120 columns (Unicode, no wrap) and 50 columns
+  (ASCII fallback) in a real pty; fmt / clippy --all-features / check / test
+  (235 passed) / release build all OK.

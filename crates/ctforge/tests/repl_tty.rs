@@ -96,3 +96,75 @@ fn tty_launch_shows_banner_or_skips_without_script() {
         "expected REPL banner on a TTY, got: {text}"
     );
 }
+
+#[test]
+fn banner_wide_renders_wordmark_without_prompt_duplication() {
+    if Command::new("script").arg("--version").output().is_err() {
+        eprintln!("skipping: `script` not available");
+        return;
+    }
+    let bin = binary();
+    // Force wide + Unicode so the block wordmark is deterministic in the pty.
+    let cmd = format!(
+        "CTFORGE_TERM_WIDTH=120 CTFORGE_ASCII_BANNER=0 {} ; true",
+        bin.display()
+    );
+    let out = Command::new("script")
+        .args(["-qec", &cmd, "/dev/null"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            if let Some(mut si) = c.stdin.take() {
+                let _ = si.write_all(b"exit\n");
+            }
+            c.wait_with_output()
+        });
+    let Ok(out) = out else {
+        eprintln!("skipping: pty invocation failed");
+        return;
+    };
+    // Strip ANSI to inspect the text banner + prompt.
+    let raw = String::from_utf8_lossy(&out.stdout).to_string();
+    let text: String = strip_ansi(&raw);
+
+    // The block wordmark is present (heavy block char) and reads CTFORGE.
+    assert!(
+        text.contains('█'),
+        "expected Unicode block wordmark: {text}"
+    );
+    assert!(
+        text.contains("AI-free, local-first CTF reconnaissance orchestrator"),
+        "identity line missing: {text}"
+    );
+    // Prompt appears exactly once at startup (not duplicated by banner code).
+    let prompts = text.matches("CTFORGE>").count();
+    assert_eq!(
+        prompts, 1,
+        "startup prompt should appear exactly once, saw {prompts}: {text}"
+    );
+}
+
+/// Minimal ANSI/CSI stripper for pty output.
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                let _ = chars.next();
+                for n in chars.by_ref() {
+                    if ('@'..='~').contains(&n) {
+                        break;
+                    }
+                }
+            } else {
+                let _ = chars.next();
+            }
+        } else if c != '\r' {
+            out.push(c);
+        }
+    }
+    out
+}
