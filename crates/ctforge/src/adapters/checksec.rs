@@ -46,16 +46,14 @@ impl ToolAdapter for ChecksecAdapter {
     }
 
     fn plan(&self, input_path: &Path, cwd: &Path) -> InvocationSpec {
-        // `--file` is the flag shared by the Python `checksec` CLI. The bash
-        // script uses positional args; the adapter records the invocation so a
-        // failed parse is explainable, and the profile can override args later.
-        let mut spec = InvocationSpec::new(
-            "checksec",
-            vec![
-                OsString::from("--file"),
-                input_path.as_os_str().to_os_string(),
-            ],
-        );
+        // checksec v2.6.0 accepts only the attached form `--file=<path>`; the
+        // separated form `--file <path>` is rejected ("Unknown option file").
+        // Build ONE argv element so the setting and path stay joined — never a
+        // shell string. `OsString::push` keeps arbitrary OS paths (spaces,
+        // non-UTF-8) intact without lossy conversion.
+        let mut file_arg = OsString::from("--file=");
+        file_arg.push(input_path.as_os_str());
+        let mut spec = InvocationSpec::new("checksec", vec![file_arg]);
         spec.label = "elf.checksec".to_string();
         spec.cwd = cwd.to_path_buf();
         spec.timeout = Duration::from_secs(15);
@@ -187,14 +185,30 @@ mod tests {
     }
 
     #[test]
-    fn plan_uses_argument_vector() {
+    fn plan_uses_attached_file_form() {
         let spec = ChecksecAdapter.plan(Path::new("/tmp/a"), Path::new("/tmp"));
         let args: Vec<String> = spec
             .args
             .iter()
             .map(|a| a.to_string_lossy().to_string())
             .collect();
-        assert_eq!(args, vec!["--file", "/tmp/a"]);
+        // v2.6.0 requires the joined `--file=<path>` form as ONE argv element.
+        assert_eq!(args, vec!["--file=/tmp/a"]);
+        assert_eq!(spec.args.len(), 1, "must be a single argv element");
+        assert_eq!(spec.program, std::path::PathBuf::from("checksec"));
+    }
+
+    #[test]
+    fn plan_handles_paths_with_spaces() {
+        let spec = ChecksecAdapter.plan(Path::new("/tmp/my binary name"), Path::new("/tmp"));
+        let args: Vec<String> = spec
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        // The space stays inside the single element; not split, not shell-quoted.
+        assert_eq!(args, vec!["--file=/tmp/my binary name"]);
+        assert_eq!(spec.args.len(), 1);
     }
 
     #[test]
