@@ -31,7 +31,10 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
             ChallengeCommand::Show {
                 challenge_id_or_name,
             } => challenge_show(cli, challenge_id_or_name.clone()),
-            ChallengeCommand::Remove { .. } => Err(AppError::NotImplemented("challenge remove")),
+            ChallengeCommand::Remove {
+                challenge_id,
+                purge,
+            } => challenge_remove(cli, challenge_id, *purge),
         },
         Command::Artifact { command } => match command {
             ArtifactCommand::List { challenge } => artifact_list(cli, challenge.as_deref()),
@@ -78,7 +81,268 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
                 findings_show(cli, finding_id.clone())
             }
         },
-        _ => Err(AppError::NotImplemented("command")),
+        Command::Tools { command } => match command {
+            crate::cli::ToolsCommand::List => tools_list(cli),
+            crate::cli::ToolsCommand::Check { category } => tools_check(cli, category.as_deref()),
+            crate::cli::ToolsCommand::Info { tool_id } => tools_info(cli, tool_id),
+        },
+        Command::Config { command } => match command {
+            crate::cli::ConfigCommand::Show => config_show(cli),
+            crate::cli::ConfigCommand::Validate => config_validate(cli),
+        },
+    }
+}
+
+/// List every registered tool and whether its executable resolves on PATH.
+fn tools_list(cli: &Cli) -> Result<CommandOutput, AppError> {
+    let path_var = std::env::var_os("PATH");
+    let rows: Vec<_> = crate::tools::REGISTRY
+        .iter()
+        .map(|spec| {
+            let resolved = crate::tools::resolve_executable(
+                &std::ffi::OsString::from(spec.executable),
+                None,
+                path_var.as_deref(),
+            );
+            let available = matches!(resolved, crate::tools::Resolution::Found(_));
+            (spec, available)
+        })
+        .collect();
+
+    if cli.json {
+        let arr: Vec<_> = rows
+            .iter()
+            .map(|(s, available)| {
+                serde_json::json!({
+                    "tool_id": s.id,
+                    "display_name": s.display_name,
+                    "executable": s.executable,
+                    "category": s.category,
+                    "available": available,
+                    "capabilities": s.capabilities,
+                })
+            })
+            .collect();
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&serde_json::json!({ "ok": true, "tools": arr }))?,
+        })
+    } else {
+        let mut text = String::from("Tools:\n");
+        for (s, available) in &rows {
+            text.push_str(&format!(
+                "  [{}] {} ({}) — {}\n",
+                if *available { "available" } else { "missing" },
+                s.id,
+                s.display_name,
+                s.category
+            ));
+        }
+        Ok(CommandOutput { ok: true, text })
+    }
+}
+
+/// Probe versions of tools via bounded version commands (async).
+fn tools_check(cli: &Cli, category: Option<&str>) -> Result<CommandOutput, AppError> {
+    let specs = crate::tools::tools_in_category(category);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| AppError::Storage(StorageError::InvalidPath(format!("runtime: {e}"))))?;
+
+    let statuses = rt.block_on(async {
+        let runner = crate::runtime::ProcessRunner::static_only();
+        let mut out = Vec::new();
+        for spec in specs {
+            let status = crate::tools::probe_tool(
+                &runner,
+                spec.id,
+                spec.executable,
+                spec.version_args,
+                std::time::Duration::from_secs(5),
+            )
+            .await;
+            out.push((spec, status));
+        }
+        out
+    });
+
+    if cli.json {
+        let arr: Vec<_> = statuses
+            .iter()
+            .map(|(s, st)| {
+                serde_json::json!({
+                    "tool_id": s.id,
+                    "executable_path": st.executable_path.as_ref().map(|p| p.display().to_string()),
+                    "availability": format!("{:?}", st.availability).to_lowercase(),
+                    "version": st.version,
+                    "detail": st.detail,
+                })
+            })
+            .collect();
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&serde_json::json!({ "ok": true, "tools": arr }))?,
+        })
+    } else {
+        let mut text = String::from("Tool check:\n");
+        for (s, st) in &statuses {
+            text.push_str(&format!(
+                "  {}: {}",
+                s.id,
+                format!("{:?}", st.availability).to_lowercase()
+            ));
+            if let Some(v) = &st.version {
+                text.push_str(&format!(" ({v})"));
+            }
+            if let Some(d) = &st.detail {
+                text.push_str(&format!(" — {d}"));
+            }
+            text.push('\n');
+        }
+        Ok(CommandOutput { ok: true, text })
+    }
+}
+
+/// Show details for one registered tool.
+fn tools_info(cli: &Cli, tool_id: &str) -> Result<CommandOutput, AppError> {
+    let spec = crate::tools::find_tool(tool_id).ok_or_else(|| {
+        AppError::Storage(StorageError::InvalidPath(format!(
+            "unknown tool: {tool_id}"
+        )))
+    })?;
+    let path_var = std::env::var_os("PATH");
+    let resolved = crate::tools::resolve_executable(
+        &std::ffi::OsString::from(spec.executable),
+        None,
+        path_var.as_deref(),
+    );
+    let (available, path) = match resolved {
+        crate::tools::Resolution::Found(p) => (true, Some(p.display().to_string())),
+        crate::tools::Resolution::NotFound => (false, None),
+    };
+    if cli.json {
+        let payload = serde_json::json!({
+            "ok": true,
+            "tool_id": spec.id,
+            "display_name": spec.display_name,
+            "executable": spec.executable,
+            "category": spec.category,
+            "available": available,
+            "executable_path": path,
+            "capabilities": spec.capabilities,
+        });
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&payload)?,
+        })
+    } else {
+        Ok(CommandOutput {
+            ok: true,
+            text: format!(
+                "Tool: {} ({})\nExecutable: {}\nCategory: {}\nAvailable: {}\nPath: {}\nCapabilities: {}",
+                spec.id,
+                spec.display_name,
+                spec.executable,
+                spec.category,
+                available,
+                path.as_deref().unwrap_or("<not found>"),
+                spec.capabilities.join(", ")
+            ),
+        })
+    }
+}
+
+/// Show workspace configuration (manifest defaults + resolved workspace root).
+fn config_show(cli: &Cli) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let m = ws.manifest();
+    if cli.json {
+        let payload = serde_json::json!({
+            "ok": true,
+            "workspace_root": ws.root().display().to_string(),
+            "workspace_id": m.workspace_id.to_string(),
+            "name": m.name,
+            "schema_version": m.schema_version,
+            "default_profile": m.default_config.default_profile,
+        });
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&payload)?,
+        })
+    } else {
+        Ok(CommandOutput {
+            ok: true,
+            text: format!(
+                "Workspace: {} ({})\nSchema: {}\nDefault profile: {}",
+                m.name,
+                m.workspace_id,
+                m.schema_version,
+                m.default_config
+                    .default_profile
+                    .as_deref()
+                    .unwrap_or("<none>")
+            ),
+        })
+    }
+}
+
+/// Validate the workspace manifest and layout.
+fn config_validate(cli: &Cli) -> Result<CommandOutput, AppError> {
+    let root = cli.workspace.clone().unwrap_or_else(|| PathBuf::from("."));
+    let health = crate::diagnostics::diagnose(&root)?;
+    let ok = health.is_healthy();
+    if cli.json {
+        let payload = serde_json::json!({ "ok": ok, "health": health });
+        Ok(CommandOutput {
+            ok,
+            text: serde_json::to_string_pretty(&payload)?,
+        })
+    } else {
+        Ok(CommandOutput {
+            ok,
+            text: crate::diagnostics::render_text(&health),
+        })
+    }
+}
+
+/// Remove a challenge. Without `--purge`, refuses if it still has artifacts;
+/// with `--purge`, deletes the challenge directory (contained within the
+/// workspace). Destructive: prints exactly what was removed.
+fn challenge_remove(cli: &Cli, challenge_id: &str, purge: bool) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let id = find_challenge_id(&ws, challenge_id)?;
+    let index = storage::open_challenge(&ws, id)?;
+
+    if !purge && !index.artifacts.is_empty() {
+        return Err(AppError::Storage(StorageError::InvalidPath(format!(
+            "challenge {} has {} artifact(s); use --purge to delete them",
+            id,
+            index.artifacts.len()
+        ))));
+    }
+
+    storage::remove_challenge(&ws, id, purge)?;
+
+    if cli.json {
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
+                "challenge_id": id.to_string(),
+                "purged": purge,
+            }))?,
+        })
+    } else {
+        Ok(CommandOutput {
+            ok: true,
+            text: format!(
+                "Removed challenge {}{}",
+                id,
+                if purge { " and its artifacts" } else { "" }
+            ),
+        })
     }
 }
 

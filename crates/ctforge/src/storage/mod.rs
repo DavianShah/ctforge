@@ -12,7 +12,9 @@ pub mod hash;
 pub mod paths;
 
 pub use artifact::{VerifyOutcome, list_artifacts, show_artifact, verify_artifact};
-pub use challenge::{AddOutcome, ChallengeIndex, add_challenge, list_challenges, open_challenge};
+pub use challenge::{
+    AddOutcome, ChallengeIndex, add_challenge, list_challenges, open_challenge, remove_challenge,
+};
 pub use document::{LoadOutcome, load_versioned, store_versioned};
 pub use findings::{FindingsDocument, list_findings, load_findings, show_finding, store_findings};
 pub use hash::{file_size, sha256_bytes, sha256_file};

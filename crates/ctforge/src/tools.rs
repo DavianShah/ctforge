@@ -83,6 +83,84 @@ fn is_executable_file(path: &Path) -> bool {
     path.is_file()
 }
 
+/// A known external tool CTFORGE can integrate with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolSpec {
+    /// Stable tool/adapter id (matches `AdapterMeta::id` where applicable).
+    pub id: &'static str,
+    pub display_name: &'static str,
+    /// Executable name resolved on `PATH`.
+    pub executable: &'static str,
+    /// Argument vector for a bounded version probe.
+    pub version_args: &'static [&'static str],
+    /// Capability category (e.g. `general`, `elf`, `reverse`).
+    pub category: &'static str,
+    /// Capabilities this tool provides.
+    pub capabilities: &'static [&'static str],
+}
+
+/// The built-in tool registry (`03-tech-stack.md` §4).
+///
+/// These are the tools CTFORGE knows how to drive. Detection never installs.
+pub const REGISTRY: &[ToolSpec] = &[
+    ToolSpec {
+        id: "system.file",
+        display_name: "file(1)",
+        executable: "file",
+        version_args: &["--version"],
+        category: "general",
+        capabilities: &["file.type_identification"],
+    },
+    ToolSpec {
+        id: "bin.strings",
+        display_name: "strings(1)",
+        executable: "strings",
+        version_args: &["--version"],
+        category: "elf",
+        capabilities: &["strings.extract"],
+    },
+    ToolSpec {
+        id: "elf.readelf",
+        display_name: "readelf(1)",
+        executable: "readelf",
+        version_args: &["--version"],
+        category: "elf",
+        capabilities: &["elf.headers", "elf.sections", "elf.symbols"],
+    },
+    ToolSpec {
+        id: "elf.checksec",
+        display_name: "checksec",
+        executable: "checksec",
+        version_args: &["--version"],
+        category: "elf",
+        capabilities: &["elf.protections"],
+    },
+    ToolSpec {
+        id: "reverse.ghidra-headless",
+        display_name: "Ghidra Headless",
+        executable: "analyzeHeadless",
+        version_args: &["-version"],
+        category: "reverse",
+        capabilities: &["reverse.decompile", "reverse.functions"],
+    },
+];
+
+/// Look up a registry entry by id.
+pub fn find_tool(id: &str) -> Option<&'static ToolSpec> {
+    REGISTRY.iter().find(|t| t.id == id)
+}
+
+/// Tools in a category (all when `category` is `None`).
+pub fn tools_in_category(category: Option<&str>) -> Vec<&'static ToolSpec> {
+    REGISTRY
+        .iter()
+        .filter(|t| match category {
+            Some(c) => t.category == c,
+            None => true,
+        })
+        .collect()
+}
+
 /// Probe a tool by resolving it and running a version command.
 ///
 /// `version_args` is passed as an argument vector. The probe is bounded by

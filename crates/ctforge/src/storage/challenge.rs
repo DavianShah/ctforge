@@ -201,6 +201,48 @@ fn store_challenge(ws: &Workspace, index: &ChallengeIndex) -> StorageResult<()> 
     super::document::store_versioned(ws.root(), &challenge_manifest_rel(id), index)
 }
 
+/// Remove a challenge.
+///
+/// Without `purge`, removes only the challenge record (`challenge.json`) and
+/// leaves artifacts in place; refuses if artifacts still exist. With `purge`,
+/// removes the entire challenge directory. The target is containment-checked
+/// and must be exactly `challenges/<uuid>` — never a traversal or symlink out.
+pub fn remove_challenge(ws: &Workspace, id: ChallengeId, purge: bool) -> StorageResult<()> {
+    let index = open_challenge(ws, id)?;
+
+    if !purge {
+        if !index.artifacts.is_empty() {
+            return Err(StorageError::InvalidPath(format!(
+                "challenge {id} has artifacts; use --purge"
+            )));
+        }
+        let manifest = resolve_within(ws.root(), &challenge_manifest_rel(id))?;
+        std::fs::remove_file(&manifest).map_err(|source| StorageError::Io {
+            path: manifest,
+            source,
+        })?;
+        return Ok(());
+    }
+
+    // Purge: delete the whole challenge directory, containment-checked.
+    let dir_rel = Path::new("challenges").join(id.to_string());
+    let dir = resolve_within(ws.root(), &dir_rel)?;
+    // Fetch the canonical challenges root and require the target to be a direct
+    // child of it, so a tampered path cannot delete outside the workspace.
+    let challenges_root = resolve_within(ws.root(), Path::new("challenges"))?;
+    if dir.parent() != Some(challenges_root.as_path()) {
+        return Err(StorageError::InvalidPath(format!(
+            "refusing to purge unexpected path: {}",
+            dir.display()
+        )));
+    }
+    if !dir.is_dir() {
+        return Err(StorageError::ChallengeNotFound(id));
+    }
+    std::fs::remove_dir_all(&dir).map_err(|source| StorageError::Io { path: dir, source })?;
+    Ok(())
+}
+
 fn validate_name(name: &str) -> StorageResult<()> {
     if name.trim().is_empty() {
         return Err(StorageError::InvalidPath("challenge name is empty".into()));
