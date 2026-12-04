@@ -66,6 +66,11 @@ Two independent reviews were run against the change.
     budgets; same input now tens of ms at a few MB.
   - Debug-build overflow panics → checked arithmetic throughout.
   - Unbounded export read → 64 MiB cap.
+  - **Independently re-verified** by the reviewer, who re-ran the original PoCs
+    against the patched tree rather than trusting the fix summary (debug build):
+    memory amplification 6.6 GB / 21 s → 16 MB / 92 ms; relocation spin 24.5 s →
+    97 ms; both overflow panics → typed results. No new issues in the fixed
+    regions.
 - **Integration (3 High, 5 Medium, 5 Low).** High items fixed: symbol-lookup
   overflow, dry-run/exec argv drift for Ghidra product paths, swallowed malformed
   export. Medium/Low fixed: static-canary false positive, placeholder evidence,
