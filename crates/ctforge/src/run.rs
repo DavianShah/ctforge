@@ -9,6 +9,7 @@
 //! `static_only`, so no challenge binary is executed.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -90,6 +91,20 @@ pub async fn run_static_workflow(
     ws: &Workspace,
     challenge_id: ChallengeId,
 ) -> StorageResult<RunOutcome> {
+    run_static_workflow_in_env(ws, challenge_id, BTreeMap::new()).await
+}
+
+/// Execute the workflow, injecting an explicit child environment.
+///
+/// The child environment is empty by default (production): no PATH is inherited
+/// and the runner resolves bare program names via the default system PATH.
+/// Tests inject a PATH pointing at fake executables to stay hermetic without a
+/// host `file`/`strings`/etc.
+pub async fn run_static_workflow_in_env(
+    ws: &Workspace,
+    challenge_id: ChallengeId,
+    env: BTreeMap<OsString, OsString>,
+) -> StorageResult<RunOutcome> {
     let index = storage::open_challenge(ws, challenge_id)?;
     let artifact = index
         .artifacts
@@ -115,6 +130,7 @@ pub async fn run_static_workflow(
         artifact_path,
         run_dir: run_dir.clone(),
         collected: collected.clone(),
+        env: Arc::new(env),
     });
 
     let results: BTreeMap<String, crate::workflow::scheduler::TaskResult> =
@@ -141,13 +157,19 @@ pub async fn run_static_workflow(
         })
         .collect();
 
+    // A required task that could not run (missing tool) or that failed/timed out
+    // makes the run fail. Optional tasks never do — the scheduler already skips
+    // their dependents. Treating a required `skipped_tool_missing` as a failure
+    // is the honest reading of "required": the analysis could not be performed.
     let required_failed = results.values().any(|r| {
-        matches!(r.status, TaskStatus::Failed | TaskStatus::TimedOut)
-            && workflow
-                .tasks
-                .get(&r.key)
-                .map(|t| !t.optional)
-                .unwrap_or(false)
+        matches!(
+            r.status,
+            TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::SkippedToolMissing
+        ) && workflow
+            .tasks
+            .get(&r.key)
+            .map(|t| !t.optional)
+            .unwrap_or(false)
     });
 
     let summary = RunSummary {
@@ -266,6 +288,9 @@ struct RealExecutor {
     artifact_path: PathBuf,
     run_dir: PathBuf,
     collected: Arc<Mutex<Vec<Collected>>>,
+    /// Explicit child environment; empty in production, a test PATH for hermetic
+    /// tests. Never inherited from the parent.
+    env: Arc<BTreeMap<OsString, OsString>>,
 }
 
 impl TaskExecutor for RealExecutor {
@@ -277,6 +302,7 @@ impl TaskExecutor for RealExecutor {
         let artifact_path = self.artifact_path.clone();
         let run_dir = self.run_dir.clone();
         let collected = self.collected.clone();
+        let env = self.env.clone();
         Box::pin(async move {
             let Some(adapter) = adapter_for(&task.adapter_id) else {
                 return TaskOutcome::skipped_tool_missing(format!(
@@ -287,6 +313,13 @@ impl TaskExecutor for RealExecutor {
 
             let runner = ProcessRunner::static_only();
             let mut spec = adapter.plan(&artifact_path, &run_dir);
+            spec.env = (*env).clone();
+            // Never let an adapter's plan downgrade a task's declared class: the
+            // stricter of the two wins, so a dynamic/remote task cannot slip past
+            // the static-only runner via a static-planning adapter.
+            if let Some(declared) = task.execution_class {
+                spec.execution_class = spec.execution_class.most_restrictive(declared);
+            }
             spec.timeout = Duration::from_secs(task.timeout_seconds.max(1));
             spec.stdout_limit_bytes = task.stdout_limit_bytes.max(1);
             spec.stderr_limit_bytes = task.stderr_limit_bytes.max(1);
@@ -369,7 +402,39 @@ mod tests {
         data
     }
 
+    /// Create a fake `file` executable in `dir` that prints a fixed ELF
+    /// description and exits 0. Written via rename to avoid ETXTBSY.
+    #[cfg(unix)]
+    fn fake_file_executable(dir: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("file");
+        let tmp = dir.join(".file.tmp");
+        std::fs::write(
+            &tmp,
+            "#!/bin/sh\nprintf '%s\\n' 'ELF 64-bit LSB executable, x86-64'\n",
+        )
+        .expect("write fake file");
+        let mut perms = std::fs::metadata(&tmp).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&tmp, perms).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
+    }
+
+    /// A PATH env pointing only at the fake dir plus the real system bins (so a
+    /// stray real tool cannot accidentally satisfy the test, but core utilities
+    /// like `sh` used by adapters still resolve). Kept minimal.
+    #[cfg(unix)]
+    fn fake_path_env(fake_dir: &Path) -> BTreeMap<OsString, OsString> {
+        let mut env = BTreeMap::new();
+        env.insert(
+            OsString::from("PATH"),
+            OsString::from(format!("{}:/usr/bin:/bin", fake_dir.display())),
+        );
+        env
+    }
+
     #[tokio::test]
+    #[cfg(unix)]
     async fn run_executes_workflow_and_persists_records() {
         let base = tempfile::tempdir().unwrap();
         let ws = storage::init(base.path().join("ws"), "WS").unwrap();
@@ -377,20 +442,27 @@ mod tests {
         std::fs::write(&src, synthetic_elf()).unwrap();
         let added = storage::add_challenge(&ws, &src, "Synth").unwrap();
 
-        let outcome = run_static_workflow(&ws, added.challenge.challenge_id)
+        // Deterministic fake `file` on an isolated PATH — no host dependency.
+        let fake_dir = tempfile::tempdir().unwrap();
+        fake_file_executable(fake_dir.path());
+        let env = fake_path_env(fake_dir.path());
+
+        let outcome = run_static_workflow_in_env(&ws, added.challenge.challenge_id, env)
             .await
             .unwrap();
 
         // run.json persisted.
         let run_dir = ws.root().join("runs").join(outcome.run_id.to_string());
         assert!(run_dir.join("run.json").is_file());
-        // Required identify task ran (file is installed locally).
+        // Required identify task ran against the fake `file` executable.
         assert!(
             outcome
                 .summary
                 .tasks
                 .iter()
-                .any(|t| t.key == "identify" && t.status == "succeeded")
+                .any(|t| t.key == "identify" && t.status == "succeeded"),
+            "identify should succeed with fake file: {:?}",
+            outcome.summary.tasks
         );
         assert_eq!(outcome.summary.status, "completed");
         // Findings are evidence-backed.
@@ -401,17 +473,129 @@ mod tests {
         );
     }
 
+    /// The run degrades gracefully when the required tool is absent: `identify`
+    /// (system.file) fails, dependents skip, but the run record is still written
+    /// and the overall status reflects the required-task failure honestly.
     #[tokio::test]
-    async fn missing_optional_tool_degrades_not_fails() {
-        // checksec may be absent; the run should still complete.
+    #[cfg(unix)]
+    async fn run_without_file_tool_fails_required_but_persists() {
         let base = tempfile::tempdir().unwrap();
         let ws = storage::init(base.path().join("ws"), "WS").unwrap();
         let src = base.path().join("synth.elf");
         std::fs::write(&src, synthetic_elf()).unwrap();
         let added = storage::add_challenge(&ws, &src, "S").unwrap();
-        let outcome = run_static_workflow(&ws, added.challenge.challenge_id)
+
+        // PATH with an empty temp dir and a dir with no `file` — resolution fails.
+        let empty = tempfile::tempdir().unwrap();
+        let mut env = BTreeMap::new();
+        env.insert(
+            OsString::from("PATH"),
+            OsString::from(empty.path().display().to_string()),
+        );
+
+        let outcome = run_static_workflow_in_env(&ws, added.challenge.challenge_id, env)
+            .await
+            .unwrap();
+        // Required identify could not run → required failure, status failed.
+        assert_eq!(outcome.summary.status, "failed");
+        assert!(
+            outcome
+                .summary
+                .tasks
+                .iter()
+                .any(|t| t.key == "identify" && t.status == "skipped_tool_missing")
+        );
+        // Record still persisted (no data loss).
+        let run_dir = ws.root().join("runs").join(outcome.run_id.to_string());
+        assert!(run_dir.join("run.json").is_file());
+    }
+
+    /// A task declared DynamicLocal must be refused by the static-only runner,
+    /// even though its adapter plans as static. Guards against a workflow
+    /// silently running a dynamic step without authorization.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn dynamic_declared_task_is_not_run_without_authorization() {
+        use crate::domain::ExecutionClass;
+
+        let base = tempfile::tempdir().unwrap();
+        let ws = storage::init(base.path().join("ws"), "WS").unwrap();
+        let src = base.path().join("synth.elf");
+        std::fs::write(&src, synthetic_elf()).unwrap();
+        let added = storage::add_challenge(&ws, &src, "D").unwrap();
+
+        // Build a profile whose single task declares DynamicLocal.
+        let mut workflow = crate::workflow::profiles::elf_triage();
+        let mut task = workflow.tasks["identify"].clone();
+        task.execution_class = Some(ExecutionClass::DynamicLocal);
+        workflow.tasks.insert("identify".to_string(), task);
+
+        let artifact = ws.root().join(&added.artifact.relative_path);
+        let run_dir = ws.root().join("runs").join(RunId::new().to_string());
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let collected: Arc<Mutex<Vec<Collected>>> = Arc::new(Mutex::new(Vec::new()));
+        let executor = Arc::new(RealExecutor {
+            artifact_path: artifact,
+            run_dir: run_dir.clone(),
+            collected,
+            env: Arc::new(BTreeMap::new()),
+        });
+
+        let results = crate::workflow::scheduler::run(
+            &workflow,
+            executor,
+            SchedulerConfig { max_concurrency: 2 },
+        )
+        .await
+        .unwrap();
+
+        // The dynamic task must NOT have executed successfully.
+        let identify = &results["identify"];
+        assert_ne!(
+            identify.status,
+            TaskStatus::Succeeded,
+            "a dynamic task must not run on a static-only runner"
+        );
+        assert!(
+            matches!(
+                identify.status,
+                TaskStatus::Failed | TaskStatus::RequiresAuthorization
+            ),
+            "dynamic task should be refused: {:?}",
+            identify.status
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn missing_optional_tool_degrades_not_fails() {
+        // Fake `file` present (required identify succeeds); optional tools
+        // (strings/readelf/checksec) are absent → skip, run still completes.
+        let base = tempfile::tempdir().unwrap();
+        let ws = storage::init(base.path().join("ws"), "WS").unwrap();
+        let src = base.path().join("synth.elf");
+        std::fs::write(&src, synthetic_elf()).unwrap();
+        let added = storage::add_challenge(&ws, &src, "S").unwrap();
+
+        let fake_dir = tempfile::tempdir().unwrap();
+        fake_file_executable(fake_dir.path());
+        // PATH contains only the fake dir — strings/readelf/checksec not found.
+        let mut env = BTreeMap::new();
+        env.insert(
+            OsString::from("PATH"),
+            OsString::from(fake_dir.path().display().to_string()),
+        );
+
+        let outcome = run_static_workflow_in_env(&ws, added.challenge.challenge_id, env)
             .await
             .unwrap();
         assert_eq!(outcome.summary.status, "completed");
+        assert!(
+            outcome
+                .summary
+                .tasks
+                .iter()
+                .any(|t| t.key == "strings" && t.status == "skipped_tool_missing")
+        );
     }
 }

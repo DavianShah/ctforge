@@ -483,23 +483,134 @@ fn run_executes_static_workflow_without_running_binary() {
         .args(["run", &added.challenge.challenge_id.to_string()])
         .args(["--profile", "reverse.elf-triage"])
         .assert()
-        .success()
         .get_output()
         .stdout
         .clone();
 
     let text = String::from_utf8_lossy(&out);
+    // The run always attempts the workflow and reports per-task status. Whether
+    // `identify` succeeds depends on whether `file` is installed; this test
+    // asserts the run structure, not tool presence (the hermetic success path is
+    // covered by the unit test in run.rs with a fake `file`).
     assert!(text.contains("identify"), "{text}");
-    // Persisted run records exist.
+    assert!(text.contains("Run "), "{text}");
+    // Persisted run records exist regardless of tool availability.
     let runs = ws.root().join("runs");
     assert!(runs.is_dir());
     assert!(runs.read_dir().unwrap().next().is_some());
+    // The challenge binary was treated as data: a run.json was written.
+    let run_dir = runs.read_dir().unwrap().next().unwrap().unwrap().path();
+    assert!(run_dir.join("run.json").is_file());
 }
 
 #[test]
-fn unimplemented_command_exits_2() {
-    // `tools` has no behavior yet; it must exit 2 (usage), not pretend success.
-    ctforge().args(["tools", "list"]).assert().code(2);
+fn tools_list_reports_registry() {
+    let out = ctforge()
+        .args(["--json", "tools", "list"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["ok"], true);
+    let tools = v["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["tool_id"] == "system.file"));
+    assert!(tools.iter().any(|t| t["tool_id"] == "elf.readelf"));
+    for t in tools {
+        assert!(t["available"].is_boolean());
+        assert!(t["capabilities"].is_array());
+    }
+}
+
+#[test]
+fn tools_check_probes_versions() {
+    let out = ctforge()
+        .args(["--json", "tools", "check"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["ok"], true);
+    for t in v["tools"].as_array().unwrap() {
+        // Availability is a documented state string, never a fake success claim.
+        let a = t["availability"].as_str().expect("availability string");
+        assert!(!a.is_empty());
+    }
+}
+
+#[test]
+fn tools_info_known_and_unknown() {
+    ctforge()
+        .args(["tools", "info", "system.file"])
+        .assert()
+        .success();
+    ctforge()
+        .args(["tools", "info", "no.such.tool"])
+        .assert()
+        .code(3);
+}
+
+#[test]
+fn config_show_and_validate() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+
+    let out = ctforge()
+        .args(["--json", "-w"])
+        .arg(ws.root())
+        .args(["config", "show"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["name"], "WS");
+
+    ctforge()
+        .args(["-w"])
+        .arg(ws.root())
+        .args(["config", "validate"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn challenge_remove_requires_purge_when_artifacts_exist() {
+    let base = tempfile::tempdir().unwrap();
+    let ws = ctforge::storage::init(base.path().join("ws"), "WS").unwrap();
+    let src = base.path().join("a.bin");
+    std::fs::write(&src, b"data").unwrap();
+    let added = ctforge::storage::add_challenge(&ws, &src, "A").unwrap();
+    let cid = added.challenge.challenge_id.to_string();
+
+    // Without --purge: refuses (exit 3) because artifacts exist.
+    ctforge()
+        .args(["-w"])
+        .arg(ws.root())
+        .args(["challenge", "remove", &cid])
+        .assert()
+        .code(3);
+
+    // With --purge: removes the challenge directory.
+    ctforge()
+        .args(["-w"])
+        .arg(ws.root())
+        .args(["challenge", "remove", &cid, "--purge"])
+        .assert()
+        .success();
+
+    let challenges = ws.root().join("challenges");
+    let remaining: Vec<_> = std::fs::read_dir(&challenges)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .collect();
+    assert!(remaining.is_empty(), "challenge dir should be gone");
 }
 
 #[test]
