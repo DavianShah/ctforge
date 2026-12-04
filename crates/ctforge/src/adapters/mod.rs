@@ -6,6 +6,7 @@
 //! [`ExecutionOutcome`] (`07-tool-adapter-contract.md`).
 
 pub mod checksec;
+pub mod exiftool;
 pub mod file;
 pub mod ghidra;
 pub mod ghidra_export;

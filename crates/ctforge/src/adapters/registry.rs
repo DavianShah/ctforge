@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use super::ToolAdapter;
 use super::checksec::ChecksecAdapter;
+use super::exiftool::ExiftoolAdapter;
 use super::file::FileAdapter;
 use super::ghidra::GhidraAdapter;
 use super::readelf::ReadelfAdapter;
@@ -42,6 +43,7 @@ pub fn adapter_for(adapter_id: &str, ctx: &AdapterContext) -> Option<Box<dyn Too
         "bin.strings" => Some(Box::new(StringsAdapter::default())),
         "elf.readelf" => Some(Box::new(ReadelfAdapter)),
         "elf.checksec" => Some(Box::new(ChecksecAdapter)),
+        "forensics.exiftool" => Some(Box::new(ExiftoolAdapter)),
         "reverse.ghidra-headless" => Some(Box::new(GhidraAdapter {
             analyze_headless: None,
             launcher: None,
@@ -59,6 +61,7 @@ pub const ADAPTER_IDS: &[&str] = &[
     "bin.strings",
     "elf.readelf",
     "elf.checksec",
+    "forensics.exiftool",
     "reverse.ghidra-headless",
 ];
 

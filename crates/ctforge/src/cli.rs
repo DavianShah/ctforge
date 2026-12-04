@@ -64,6 +64,36 @@ pub enum Command {
         #[arg(long)]
         deep: bool,
     },
+    /// Score an artifact's category fit (crypto/forensics/stego/misc/pwn/reverse).
+    Triage {
+        /// Challenge id or name (default) or a filesystem path with --path.
+        target: String,
+        /// Treat `target` as a filesystem path instead of a workspace challenge.
+        #[arg(long)]
+        path: bool,
+    },
+    /// Safe, bounded extraction of a ZIP challenge artifact (no execution).
+    #[command(
+        long_about = "Safely extract a ZIP challenge artifact into a bounded\n\
+directory inside the workspace.\n\n\
+Guards: path traversal and absolute paths are rejected, symlink entries are\n\
+refused, encryption is refused, per-file / aggregate / entry-count /\n\
+compression-ratio limits apply, and only stored and deflate entries are\n\
+supported. Extracted files are written to disk; nothing is executed."
+    )]
+    Extract {
+        /// Challenge id or name whose original artifact is a ZIP.
+        challenge: String,
+        /// Optional destination directory (must be inside the workspace).
+        #[arg(short, long)]
+        out: Option<std::path::PathBuf>,
+        /// Maximum uncompressed bytes for a single entry (default 33554432).
+        #[arg(long)]
+        max_file: Option<u64>,
+        /// Maximum total uncompressed bytes (default 134217728).
+        #[arg(long)]
+        max_total: Option<u64>,
+    },
     Tools {
         #[command(subcommand)]
         command: ToolsCommand,
@@ -79,8 +109,10 @@ pub enum Command {
     /// Run a static workflow profile.
     #[command(long_about = "Run a static workflow profile.\n\n\
 Profiles: reverse.elf-triage (default), reverse.elf-deep, pwn.elf-triage,\n\
-pwn.elf-deep. PWN triage needs no external tool. Deep profiles use Ghidra\n\
-when GHIDRA_HOME is set and skip it otherwise.\n\n\
+pwn.elf-deep, crypto.text-triage, forensic.artifact-triage,\n\
+stego.artifact-triage, misc.artifact-triage. PWN and the crypto/forensic/\n\
+stego/misc profiles need no external tool (native analysis does the work).\n\
+Deep profiles use Ghidra when GHIDRA_HOME is set and skip it otherwise.\n\n\
 The challenge binary is never executed.")]
     Run {
         challenge: String,

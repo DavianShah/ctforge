@@ -129,17 +129,23 @@ fn repl_invalid_and_unavailable_are_clear_errors() {
                 .contains("unrecognized")
     );
 
-    // A still-planned module is refused and state is unchanged.
-    let e = err_text(handle_line(&mut s, "use forensics"));
+    // A still-deferred module is refused and state is unchanged.
+    let e = err_text(handle_line(&mut s, "use web"));
     assert!(
         e.contains("planned") || e.contains("not yet available"),
         "{e}"
     );
     assert_eq!(s.module, None);
 
-    // pwn is now implemented, so it is enterable.
+    // pwn is implemented, so it is enterable.
     out_text(handle_line(&mut s, "use pwn"));
     assert_eq!(s.module, Some("pwn"));
+
+    // The v0.3.0 categories are implemented too.
+    for id in ["crypto", "forensics", "stego", "misc"] {
+        out_text(handle_line(&mut s, &format!("use {id}")));
+        assert_eq!(s.module, Some(id));
+    }
 }
 
 #[test]

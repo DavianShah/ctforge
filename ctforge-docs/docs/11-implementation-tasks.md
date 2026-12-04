@@ -145,6 +145,95 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
     crafted overlapping sections; checked offset arithmetic; export size cap. All
     covered by tests.
 
+## Phase 9 — v0.3.0 multi-category reconnaissance
+
+- [x] **T090** Bounded shared analysis layer (`analysis::{limits,text,artifact}`)
+  with one read cap (8 MiB) and per-feature caps; no extraction (ADR-018).
+  - Acceptance: malformed/oversized inputs yield typed facts + warnings, never a
+    panic or oversized allocation.
+- [x] **T091** Encoding, classical-cipher, XOR and hash-format analysis with
+  explainable `(reason, points)` ranking, candidate/key caps and cancellation.
+  - Acceptance: base64/hex/key-shift/XOR fixtures recover expected output;
+    repeating-XOR is not crowded out by single-byte candidates.
+- [x] **T092** Structural container/media facts: magic scan, entropy profile, ZIP
+  central directory, PNG/GIF/JPEG/WAV/PDF, classic PCAP summaries.
+  - Acceptance: real PNG/ZIP validated; 31 MiB ZIP handled by prefix bounding.
+- [x] **T093** Universal triage: deterministic multi-category scoring with named
+  reasons; several categories may be recommended; labelled a lead, not a
+  classification. Exposed as `ctforge triage <challenge|PATH> [--path]`.
+  - Acceptance: deterministic; ELF → pwn/reverse; base64 text → crypto; PNG with
+    trailing data → stego/forensics.
+- [x] **T094** Findings for the new categories via the existing rule/FactBundle
+  pipeline; schema v1 unchanged.
+- [x] **T095** Profiles `crypto.text-triage`, `forensic.artifact-triage`,
+  `stego.artifact-triage`, `misc.artifact-triage` (native-only, optional
+  `identify`); REPL modules crypto/forensics/stego/misc available, `web` deferred.
+- [x] **T096** Competition quickstart and validation template; v0.3.0 real-
+  artifact validation report.
+- [x] **T097** Security/resource review of new parsing paths; gates run under a
+  3 GiB cgroup cap; no fuzzing; no unbounded extraction.
+  - Acceptance: `-D warnings` clippy, full test suite, release build, and
+    `cargo audit` all pass and are recorded in `release-readiness-v0.3.0.md`.
+
+## Phase 10 — v0.3.1 competition stabilization
+
+- [x] **T200** Investigate the duar findings discrepancy (historical 4 vs current
+  0); explain, preserve old records, add a real-duar regression test.
+- [x] **T201** Bounded ZIP extraction (stored+deflate) with an in-house DEFLATE
+  decoder, full security guards (traversal/symlink/encryption/size/ratio/count),
+  `ctforge extract` command; validated byte-exact against real archives.
+- [x] **T202** Fix WAV-vs-RIFF format overclaim (prefer confirmed structural
+  parse); regression test.
+- [x] **T203** Audit the prior "2,300-artifact" review methodology; document;
+  clean leftover corpora.
+- [x] **T204** Real-category validation docs (PNG/ZIP/PDF/WAV/AVI real; crypto
+  and PCAP synthetic-only) with provenance.
+- [ ] **T205** External forensic/stego adapters (ExifTool/Binwalk/YARA/TShark/
+  zsteg/steghide) — **deferred** to a dedicated cycle.
+- [ ] **T206** TAR/GZIP extraction, ZIP64, CRC verification — deferred.
+
+## Phase 11 — v0.3.2 competition readiness
+
+- [x] **T210** ZIP CRC-32 + declared-size verification; refuse corrupt/truncated;
+  clean partial output on failure; real-archive cross-check.
+- [x] **T211** PCAP linktype-aware decoding (Ethernet/raw-IP/SLL); validate vs
+  Wireshark CLI.
+- [x] **T212** exiftool forensic adapter (JSON, volatile-key drop), tool registry,
+  metadata finding, real + contract tests.
+- [x] **T213** Full six-category pipeline validation on real artifacts; duar
+  regression retained.
+- [ ] **T214** binwalk / zsteg / steghide adapters — **experimental/deferred**
+  (output noise / passphrase).
+- [ ] **T215** Crypto real-challenge validation — **blocked** (no offline
+  artifact available).
+- [x] **T216** TAR/GZIP extraction, ZIP64 — deferred.
+
+## Operational readiness audit (2026-12-04)
+
+Full report and per-category verdicts: `operational-readiness/`.
+
+- [ ] **T220** P1 — enforce `resolve_within` on `artifact.relative_path` in
+  `run`/`triage`/`inspect`/`extract` (tampered manifest currently reads outside
+  the workspace; bytes can surface as findings).
+- [ ] **T221** P1 — re-verify the stored artifact hash at run start and fail the
+  run when the input is missing or mismatched (currently records the old hash and
+  can report `completed` over tampered/absent bytes).
+- [ ] **T222** P1 — wire `findings list <CHALLENGE>` to filter by challenge
+  (positional is currently ignored).
+- [ ] **T223** P1 — scope `execution_failures` to the reported challenge's runs;
+  add a failure section to per-challenge Markdown.
+- [ ] **T224** P2 — wire the deterministic cache into the run executor (key is
+  already complete); or mark `cache` commands inactive.
+- [ ] **T225** P2 — reject/warn on duplicate challenge names at intake; make the
+  name-collision error actionable.
+- [ ] **T226** P2 — honour global `--json` in `report`/`init`/`cache clear`; map
+  exit codes 4/6/2 per `04-cli-specification.md` §4.
+- [ ] **T227** P2 — cap total retained ELF symbol-name bytes; bound the
+  ProcessRunner drain phase by the timeout.
+- [ ] **T228** Release gate — fresh gated `fmt/check/clippy/test/build` +
+  `cargo audit` (deferred in the audit: MemAvailable < 6 GiB) and bump crate
+  version to match the release narrative.
+
 ## Post-MVP backlog
 
 - [ ] **T100** Artifact relationship graph and recursive extraction with quotas.

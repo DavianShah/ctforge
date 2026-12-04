@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn use_unavailable_module_is_refused_and_state_unchanged() {
         let mut s = state();
-        let out = handle_line(&mut s, "use forensics");
+        let out = handle_line(&mut s, "use web");
         match out {
             Handled::Print(Stream::Err, text) => {
                 assert!(text.contains("planned") || text.contains("not yet available"));
@@ -323,6 +323,21 @@ mod tests {
             other => panic!("unexpected: {other:?}"),
         }
         assert_eq!(s.module, None, "unavailable module must not be entered");
+    }
+
+    #[test]
+    fn new_categories_are_usable_modules() {
+        for id in ["crypto", "forensics", "stego", "misc"] {
+            let mut s = state();
+            assert!(
+                matches!(
+                    handle_line(&mut s, &format!("use {id}")),
+                    Handled::Print(Stream::Out, _)
+                ),
+                "module {id} should be enterable"
+            );
+            assert_eq!(s.module, Some(resolve_module(id).unwrap().id));
+        }
     }
 
     #[test]

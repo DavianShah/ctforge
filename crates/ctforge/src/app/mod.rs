@@ -45,6 +45,13 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
             path_or_id,
             deep: _,
         } => inspect(cli, path_or_id),
+        Command::Triage { target, path } => triage_command(cli, target, *path),
+        Command::Extract {
+            challenge,
+            out,
+            max_file,
+            max_total,
+        } => extract_command(cli, challenge, out.as_deref(), *max_file, *max_total),
         Command::Plan {
             challenge,
             profile,
@@ -582,6 +589,194 @@ fn inspect(cli: &Cli, path_or_id: &str) -> Result<CommandOutput, AppError> {
         let path = PathBuf::from(path_or_id);
         let facts = self::inspect::inspect_path(path.clone())?;
         render_facts(cli, &path.display().to_string(), facts)
+    }
+}
+
+/// Score an artifact's category fit. Accepts a challenge name/id, or a raw
+/// filesystem path with `--path`. Read-only: no tool runs, nothing is executed.
+fn triage_command(cli: &Cli, target: &str, as_path: bool) -> Result<CommandOutput, AppError> {
+    let (path, size_bytes) = if as_path {
+        let path = PathBuf::from(target);
+        if !path.is_file() {
+            return Err(AppError::Storage(StorageError::InvalidPath(format!(
+                "input is not a regular file: {}",
+                path.display()
+            ))));
+        }
+        let size = crate::storage::file_size(&path)?;
+        (path, size)
+    } else {
+        let ws = open_workspace(cli)?;
+        let idx = resolve_challenge(&ws, target)?;
+        let artifact = idx
+            .artifacts
+            .iter()
+            .find(|a| a.is_original)
+            .or_else(|| idx.artifacts.first())
+            .ok_or_else(|| {
+                AppError::Storage(StorageError::InvalidPath(
+                    "challenge has no artifacts to triage".into(),
+                ))
+            })?;
+        (ws.root().join(&artifact.relative_path), artifact.size_bytes)
+    };
+
+    let (text, structural) = crate::analysis::category_facts(&path, size_bytes);
+    let triage = crate::analysis::triage::triage(structural.as_ref(), text.as_ref());
+
+    if cli.json {
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
+                "triage": triage,
+            }))?,
+        })
+    } else {
+        let mut out = format!(
+            "Triage: {} ({} bytes, entropy {:.2})\n",
+            triage.format, triage.size_bytes, triage.entropy
+        );
+        if triage.scores.is_empty() {
+            out.push_str("No category scored positively; treat as unknown.\n");
+        } else {
+            out.push_str(&format!(
+                "Primary lead: {}\n",
+                triage.primary.as_deref().unwrap_or("<none>")
+            ));
+            for s in &triage.scores {
+                out.push_str(&format!(
+                    "  {:<10} score {:>3}  profiles: {}\n",
+                    s.category,
+                    s.score,
+                    s.profiles.join(", ")
+                ));
+                for (reason, points) in &s.reasons {
+                    out.push_str(&format!("      {points:>+3}  {reason}\n"));
+                }
+            }
+        }
+        for note in &triage.notes {
+            out.push_str(&format!("note: {note}\n"));
+        }
+        Ok(CommandOutput {
+            ok: true,
+            text: out,
+        })
+    }
+}
+
+/// Safely extract a ZIP challenge artifact into a contained directory.
+///
+/// The destination is always inside the workspace: either the caller's `--out`
+/// (verified contained) or `<workspace>/exports/extract/<run-id>/`. The input
+/// is bounded, and extraction never executes anything.
+fn extract_command(
+    cli: &Cli,
+    challenge: &str,
+    out: Option<&std::path::Path>,
+    max_file: Option<u64>,
+    max_total: Option<u64>,
+) -> Result<CommandOutput, AppError> {
+    let ws = open_workspace(cli)?;
+    let idx = resolve_challenge(&ws, challenge)?;
+    let artifact = idx
+        .artifacts
+        .iter()
+        .find(|a| a.is_original)
+        .or_else(|| idx.artifacts.first())
+        .ok_or_else(|| {
+            AppError::Storage(StorageError::InvalidPath(
+                "challenge has no artifacts to extract".into(),
+            ))
+        })?;
+    let archive_path = ws.root().join(&artifact.relative_path);
+
+    // Destination: contained `--out`, else a unique dir under the workspace exports.
+    let dest = match out {
+        Some(p) => {
+            let candidate = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                ws.root().join(p)
+            };
+            crate::storage::resolve_within(ws.root(), &candidate)?
+        }
+        None => {
+            let dir = ws
+                .root()
+                .join("exports")
+                .join("extract")
+                .join(uuid::Uuid::new_v4().to_string());
+            std::fs::create_dir_all(&dir).map_err(|source| {
+                AppError::Storage(StorageError::Io {
+                    path: dir.clone(),
+                    source,
+                })
+            })?;
+            dir
+        }
+    };
+    std::fs::create_dir_all(&dest).map_err(|source| {
+        AppError::Storage(StorageError::Io {
+            path: dest.clone(),
+            source,
+        })
+    })?;
+
+    let mut limits = crate::analysis::archive::ExtractLimits::default();
+    if let Some(v) = max_file {
+        limits.max_file = v;
+    }
+    if let Some(v) = max_total {
+        limits.max_total = v;
+    }
+
+    let data = crate::analysis::read_bounded(&archive_path, limits.max_input as usize)
+        .map_err(|e| AppError::Storage(StorageError::InvalidPath(format!("read archive: {e}"))))?;
+
+    let outcome = crate::analysis::archive::extract_zip(&data, &dest, &limits)
+        .map_err(|e| AppError::Storage(StorageError::InvalidPath(e.to_string())))?;
+
+    let dest_display = dest.display().to_string();
+    if cli.json {
+        Ok(CommandOutput {
+            ok: true,
+            text: serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
+                "destination": dest_display,
+                "extracted": outcome.extracted.iter().map(|e| serde_json::json!({
+                    "path": e.relative_path, "size": e.size, "method": e.method,
+                    "crc32_verified": e.crc32,
+                })).collect::<Vec<_>>(),
+                "skipped": outcome.skipped,
+                "notes": outcome.notes,
+                "total_bytes": outcome.total_bytes,
+            }))?,
+        })
+    } else {
+        let mut text = format!(
+            "Extracted {} entr{} to {} ({} bytes total)\n",
+            outcome.extracted.len(),
+            if outcome.extracted.len() == 1 {
+                "y"
+            } else {
+                "ies"
+            },
+            dest_display,
+            outcome.total_bytes
+        );
+        for e in &outcome.extracted {
+            text.push_str(&format!(
+                "  {} ({} bytes, method {}, CRC verified)\n",
+                e.relative_path, e.size, e.method
+            ));
+        }
+        for s in &outcome.skipped {
+            text.push_str(&format!("  skipped: {s}\n"));
+        }
+        text.push_str("No extracted file was executed.");
+        Ok(CommandOutput { ok: true, text })
     }
 }
 

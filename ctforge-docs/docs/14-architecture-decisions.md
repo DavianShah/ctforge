@@ -244,3 +244,54 @@ This file records baseline decisions. New decisions should be appended with date
 - Migration/compatibility impact: `GhidraAdapter` gained fields; `export_path`
   and `project_location` no longer take the input path. Export schema unchanged.
 - Supersedes: parts of T055 (invocation shape).
+
+## ADR-018 — Shared bounded category analysis and universal triage
+
+- Date: 2026-12-04
+- Status: Accepted
+- Context: v0.3.0 adds Crypto, Forensics, Steganography and Misc. These
+  categories are mostly *native* (encoding detection, container structure,
+  entropy, archive listing, capture summaries) and must work on a
+  resource-constrained laptop without unbounded reads, extraction or fuzzing.
+  PWN/Reverse already have a native ELF path (ADR-014) and a typed rule layer
+  (ADR-015). The risk is four parallel implementations that each read whole
+  files and each invent their own scoring.
+- Decision: One bounded analysis layer under `analysis`:
+  - `limits` — a single set of caps (`MAX_CATEGORY_BYTES` 8 MiB prefix,
+    string/entropy/zip/pcap/magic caps, `MAX_XOR_KEY_LEN` 32).
+  - `text` — encoding, classical-cipher (Caesar/ROT/Atbash), single- and
+    repeating-key XOR, hash-format and index-of-coincidence facts, with a
+    `Budget` (candidate cap, key cap, cancellation flag) and explainable
+    `(reason, points)` score factors.
+  - `artifact` — magic scan, entropy profile, ZIP central directory, PNG/GIF/
+    JPEG/WAV/PDF structure, classic-PCAP packet summaries. No extraction, no
+    decompression, no writes.
+  - `triage` — deterministic multi-category scoring over those facts; several
+    categories may be recommended together and a result is always labelled a
+    lead, never a confirmed classification.
+  `run` and the `triage` command share `analysis::category_facts`, so they
+  cannot diverge. Findings for the new categories flow through the existing
+  `rules.rs`/`FactBundle`/`materialize` pipeline (schema v1 unchanged). New
+  profiles (`crypto.text-triage`, `forensic.artifact-triage`,
+  `stego.artifact-triage`, `misc.artifact-triage`) are native-only DAGs with an
+  optional `identify` step, resolved through the single profile resolver.
+- Alternatives considered:
+  - Per-category crates — rejected: no boundary is hard to test yet, and
+    splitting early duplicates the limits/evidence plumbing (ADR-012).
+  - Driving external tools (binwalk, exiftool, zsteg, tshark) as the primary
+    path — rejected for v0.3.0 P0: those tools are absent on this host and the
+    categories must work offline and without them. Native facts first; external
+    adapters remain additive later.
+  - Unbounded brute force / extraction — rejected by the resource-safety policy.
+- Consequences: Analysis is deterministic and bounded; a malformed artifact
+  yields typed facts plus warnings, never a panic. Adding a heuristic means a
+  code change with a unit test. Web/OSINT/Hardware stay deferred and
+  unreferenced by the new profiles.
+- Security impact: Untrusted files are read in-process with hard prefix caps and
+  every length is bounds-checked; no `unsafe`; no child process is spawned by
+  these modules; no network. Candidate outputs are clipped before storage and
+  findings cite byte ranges, paths or symbols.
+- Migration/compatibility impact: Additive. `FactBundle` gained `text` and
+  `artifact` (`Option`, defaulted to `None`), so older callers and tests compile
+  with `..Default` or explicit `None`. Persisted findings keep schema v1.
+- Supersedes: none.

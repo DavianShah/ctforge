@@ -146,6 +146,10 @@ pub async fn run_static_workflow_in_env(
         Err(err) => (None, format!("skipped: {err}")),
     };
 
+    // Text/encoding/crypto + structural container facts, via the one shared
+    // helper so `run` and `triage` cannot diverge. Both read a bounded prefix.
+    let (text, structural) = analysis::category_facts(&artifact_path, artifact.size_bytes);
+
     let collected: Arc<Mutex<Vec<Collected>>> = Arc::new(Mutex::new(Vec::new()));
     let executor = Arc::new(RealExecutor {
         artifact_path: artifact_path.clone(),
@@ -191,6 +195,8 @@ pub async fn run_static_workflow_in_env(
         ghidra,
         ghidra_ref,
         ghidra_version: ghidra_version.clone(),
+        text,
+        artifact: structural,
     };
     let outcomes = rules::evaluate(&facts);
     let (findings, evidence) =

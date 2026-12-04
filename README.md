@@ -79,6 +79,16 @@ in `ctforge-docs/docs/14-architecture-decisions.md` (ADR-017).
 
 AI-free: no model, inference API or generative feature exists in the product.
 
+## Installation notes
+
+- The release binary is self-contained and runs outside the repository directory;
+  `init`/`add`/`run`/`report` need no repository-only files.
+- Example: `cargo build --release && cp target/release/ctforge ~/.local/bin/`.
+- Before a scored event, run `ctforge tools check` and `ctforge status` on your
+  workspace. See [`ctforge-docs/docs/competition-quickstart.md`](ctforge-docs/docs/competition-quickstart.md)
+  (Troubleshooting section) and the operational audit in
+  [`ctforge-docs/docs/operational-readiness/`](ctforge-docs/docs/operational-readiness/).
+
 ## Documentation
 
 Start at [`ctforge-docs/README.md`](ctforge-docs/README.md). Agent instructions:

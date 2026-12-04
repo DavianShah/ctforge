@@ -141,20 +141,20 @@ pub const MODULES: &[ModuleDef] = &[
     ModuleDef {
         id: "forensics",
         title: "Forensics",
-        available: false,
-        description: "PCAP, YARA, binwalk, metadata (planned)",
+        available: true,
+        description: "Format, metadata, archive, embedded and PCAP triage",
     },
     ModuleDef {
         id: "crypto",
         title: "Cryptography",
-        available: false,
-        description: "Encodings, classical ciphers, frequency analysis (planned)",
+        available: true,
+        description: "Encodings, classical ciphers, XOR, frequency, hash format",
     },
     ModuleDef {
         id: "stego",
         title: "Steganography",
-        available: false,
-        description: "Image/audio stego helpers (planned)",
+        available: true,
+        description: "Image/audio structure, metadata and appended-data signals",
     },
     ModuleDef {
         id: "pwn",
@@ -163,10 +163,16 @@ pub const MODULES: &[ModuleDef] = &[
         description: "PWN triage/deep: protections, imports, PLT/GOT, structure",
     },
     ModuleDef {
+        id: "misc",
+        title: "Misc",
+        available: true,
+        description: "Format, entropy, strings, encoding and compression triage",
+    },
+    ModuleDef {
         id: "web",
         title: "Web",
         available: false,
-        description: "Scoped HTTP workflows (planned)",
+        description: "Deferred to a later milestone",
     },
 ];
 
@@ -268,6 +274,7 @@ pub const TOP_LEVEL_COMMANDS: &[&str] = &[
     "challenge",
     "artifact",
     "inspect",
+    "triage",
     "plan",
     "run",
     "findings",

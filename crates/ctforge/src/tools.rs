@@ -151,6 +151,14 @@ pub const REGISTRY: &[ToolSpec] = &[
         category: "reverse",
         capabilities: &["reverse.decompile", "reverse.functions"],
     },
+    ToolSpec {
+        id: "forensics.exiftool",
+        display_name: "ExifTool",
+        executable: "exiftool",
+        version_args: &["-ver"],
+        category: "forensics",
+        capabilities: &["forensics.metadata"],
+    },
 ];
 
 /// Look up a registry entry by id.

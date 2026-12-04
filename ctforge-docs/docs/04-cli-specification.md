@@ -35,6 +35,8 @@ ctforge
 │   ├── show <ARTIFACT_ID>
 │   └── verify <ARTIFACT_ID>
 ├── inspect <PATH|ARTIFACT_ID> [--deep]
+├── triage <CHALLENGE|PATH> [--path]
+├── extract <CHALLENGE> [--out <DIR>] [--max-file <BYTES>] [--max-total <BYTES>]
 ├── tools
 │   ├── list
 │   ├── check [--category <CATEGORY>]
@@ -75,8 +77,30 @@ The first working slice may implement fewer subcommands, but command naming and 
 - Outputs facts, detected category, confidence/quality, and available next tools.
 - Must not execute the input or make network connections.
 
-### `ctforge tools check`
-- Checks configured executable paths and versions using safe version probes.
+### `ctforge triage <CHALLENGE|PATH> [--path]`
+- Scores the artifact's fit against every in-scope category (crypto, forensics,
+  stego, misc, pwn, reverse) using native facts only.
+- Each category shows a deterministic score and its named contributing reasons,
+  plus the profiles that fit. Several categories may be recommended together.
+- The result is a **lead ranking**, never a confirmed challenge classification.
+- Reads a bounded prefix (8 MiB); executes nothing; makes no network calls.
+- With `--path`, treats the argument as a filesystem path instead of a workspace
+  challenge.
+
+### `ctforge extract <CHALLENGE>`
+- Safely extracts the challenge's original artifact when it is a ZIP archive.
+- **Only ZIP** (stored + deflate) is supported; TAR/GZIP/BZIP2/XZ/7z/RAR are not.
+- Writes into `<workspace>/exports/extract/<run-id>/` by default, or `--out <DIR>`
+  which must resolve inside the workspace (`storage::resolve_within`).
+- Guards (all enforced before writing): rejects absolute paths, `..` traversal,
+  drive letters, backslashes and control chars; refuses symlink and encrypted
+  entries; enforces per-file (`--max-file`, default 32 MiB), aggregate
+  (`--max-total`, default 128 MiB), entry-count (500) and compression-ratio
+  (200:1) limits. Malformed archives produce a typed error.
+- Writes files only; **never executes** anything extracted.
+- Exit `3` (workspace/storage) on a refused entry (symlink, encryption, size).
+
+### `ctforge tools check`- Checks configured executable paths and versions using safe version probes.
 - Must not install tools.
 - A version command is an external process and is subject to timeout/output caps.
 
@@ -182,8 +206,8 @@ Meta-commands:
 - `exit` / `quit` — leave the REPL.
 
 All other commands (`status`, `tools`, `challenge`, `artifact`, `inspect`,
-`plan`, `run`, `findings`, `report`, `config`) accept the same arguments as the
-CLI and are dispatched unchanged against the active workspace. Line editing,
+`triage`, `plan`, `run`, `findings`, `report`, `config`) accept the same
+arguments as the CLI and are dispatched unchanged against the active workspace. Line editing,
 history (persisted), arrow-key navigation and tab completion for command/module
 names are provided. Ctrl+C abandons the current line without leaving the REPL;
 Ctrl+D or `exit` leaves it.

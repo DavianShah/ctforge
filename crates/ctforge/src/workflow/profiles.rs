@@ -21,6 +21,14 @@ pub const ELF_DEEP_ID: &str = "reverse.elf-deep";
 pub const PWN_TRIAGE_ID: &str = "pwn.elf-triage";
 /// PWN deep: triage plus Ghidra call/function context.
 pub const PWN_DEEP_ID: &str = "pwn.elf-deep";
+/// Crypto: encoding, classical, XOR and hash-format analysis (native only).
+pub const CRYPTO_TRIAGE_ID: &str = "crypto.text-triage";
+/// Forensics: format, metadata, archive, embedded and capture structure.
+pub const FORENSIC_TRIAGE_ID: &str = "forensic.artifact-triage";
+/// Steganography: image/audio structural signals.
+pub const STEGO_TRIAGE_ID: &str = "stego.artifact-triage";
+/// Misc: format/entropy/strings/encoding triage across shapes.
+pub const MISC_TRIAGE_ID: &str = "misc.artifact-triage";
 
 /// A resolved profile: the DAG plus its scheduling policy.
 #[derive(Debug, Clone)]
@@ -39,11 +47,28 @@ const ALIASES: &[(&str, &str)] = &[
     ("pwn-triage", PWN_TRIAGE_ID),
     ("pwn.elf-deep", PWN_DEEP_ID),
     ("pwn-deep", PWN_DEEP_ID),
+    ("crypto.text-triage", CRYPTO_TRIAGE_ID),
+    ("crypto-triage", CRYPTO_TRIAGE_ID),
+    ("forensic.artifact-triage", FORENSIC_TRIAGE_ID),
+    ("forensic-triage", FORENSIC_TRIAGE_ID),
+    ("stego.artifact-triage", STEGO_TRIAGE_ID),
+    ("stego-triage", STEGO_TRIAGE_ID),
+    ("misc.artifact-triage", MISC_TRIAGE_ID),
+    ("misc-triage", MISC_TRIAGE_ID),
 ];
 
 /// All profile ids, for listing.
 pub fn profile_ids() -> &'static [&'static str] {
-    &[ELF_TRIAGE_ID, ELF_DEEP_ID, PWN_TRIAGE_ID, PWN_DEEP_ID]
+    &[
+        ELF_TRIAGE_ID,
+        ELF_DEEP_ID,
+        PWN_TRIAGE_ID,
+        PWN_DEEP_ID,
+        CRYPTO_TRIAGE_ID,
+        FORENSIC_TRIAGE_ID,
+        STEGO_TRIAGE_ID,
+        MISC_TRIAGE_ID,
+    ]
 }
 
 /// Arch-aware profile metadata for command listings.
@@ -53,6 +78,10 @@ pub fn describe(id: &str) -> Option<&'static str> {
         ELF_DEEP_ID => Some("ELF deep: triage plus Ghidra function inventory"),
         PWN_TRIAGE_ID => Some("PWN triage: protections, imports, PLT/GOT, structures"),
         PWN_DEEP_ID => Some("PWN deep: triage plus Ghidra function context"),
+        CRYPTO_TRIAGE_ID => Some("Crypto: encodings, classical ciphers, XOR, hash format"),
+        FORENSIC_TRIAGE_ID => Some("Forensics: format, metadata, archive, embedded, capture"),
+        STEGO_TRIAGE_ID => Some("Stego: image/audio structural signals (no extraction)"),
+        MISC_TRIAGE_ID => Some("Misc: format, entropy, strings, encoding, compression"),
         _ => None,
     }
 }
@@ -97,6 +126,22 @@ pub fn resolve(name: Option<&str>) -> Result<ProfileSpec, StorageError> {
         PWN_DEEP_ID => Ok(ProfileSpec {
             workflow: pwn_deep().workflow,
             max_concurrency: 1,
+        }),
+        CRYPTO_TRIAGE_ID => Ok(ProfileSpec {
+            workflow: crypto_triage().workflow,
+            max_concurrency: 2,
+        }),
+        FORENSIC_TRIAGE_ID => Ok(ProfileSpec {
+            workflow: forensic_triage().workflow,
+            max_concurrency: 2,
+        }),
+        STEGO_TRIAGE_ID => Ok(ProfileSpec {
+            workflow: stego_triage().workflow,
+            max_concurrency: 2,
+        }),
+        MISC_TRIAGE_ID => Ok(ProfileSpec {
+            workflow: misc_triage().workflow,
+            max_concurrency: 2,
         }),
         _ => unreachable!("canonical id checked against profile_ids"),
     }
@@ -232,12 +277,75 @@ pub fn pwn_deep() -> ProfileSpec {
     spec
 }
 
+/// Crypto triage: native text/encoding/crypto analysis does all the work. The
+/// `identify`/`strings` steps are optional corroboration and are skipped when
+/// their tools are absent, so the run is useful on a bare host.
+pub fn crypto_triage() -> ProfileSpec {
+    direct_profile(CRYPTO_TRIAGE_ID, "0.3.0", "Crypto Text Triage")
+}
+
+/// Forensics triage: native format/metadata/archive/capture structure, with
+/// optional tool corroboration.
+pub fn forensic_triage() -> ProfileSpec {
+    workflow(
+        FORENSIC_TRIAGE_ID,
+        "0.3.2",
+        "Forensic Artifact Triage",
+        vec![
+            ("identify", optional_task("system.file", &[], 10)),
+            ("strings", optional_task("bin.strings", &["identify"], 30)),
+            // Optional metadata extraction; skipped cleanly when exiftool is absent.
+            (
+                "metadata",
+                optional_task("forensics.exiftool", &["identify"], 20),
+            ),
+        ],
+    )
+}
+
+/// Steganography triage: native structural image/audio signals (no extraction),
+/// with optional tool corroboration.
+pub fn stego_triage() -> ProfileSpec {
+    direct_profile(STEGO_TRIAGE_ID, "0.3.0", "Stego Artifact Triage")
+}
+
+/// Misc triage: cross-shape format/entropy/strings/encoding triage, with
+/// optional tool corroboration.
+pub fn misc_triage() -> ProfileSpec {
+    direct_profile(MISC_TRIAGE_ID, "0.3.0", "Misc Artifact Triage")
+}
+
+/// A profile whose useful work is native analysis. `identify` and `strings` are
+/// optional corroboration: they run when `file`/`strings` are installed and are
+/// skipped (`skipped_tool_missing`) otherwise, so the profile never fails on a
+/// host without those tools. Native facts are produced by the run pipeline
+/// regardless of which external tasks run.
+fn direct_profile(id: &str, version: &str, title: &str) -> ProfileSpec {
+    workflow(
+        id,
+        version,
+        title,
+        vec![
+            ("identify", optional_task("system.file", &[], 10)),
+            ("strings", optional_task("bin.strings", &["identify"], 30)),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn every_profile() -> Vec<ProfileSpec> {
-        vec![elf_triage(), elf_deep(), pwn_triage(), pwn_deep()]
+        vec![
+            elf_triage(),
+            elf_deep(),
+            pwn_triage(),
+            pwn_deep(),
+            crypto_triage(),
+            forensic_triage(),
+            stego_triage(),
+            misc_triage(),
+        ]
     }
 
     #[test]

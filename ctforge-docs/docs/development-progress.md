@@ -938,3 +938,142 @@ Baseline before this milestone: 235 tests, fmt/check/clippy clean. Full audit in
 - Provenance unverified for most local corpus binaries (documented).
 - `--jobs` is validated but does not yet override the profile concurrency.
 - Dynamic/remote execution still absent by design.
+
+## v0.3.0 — Multi-category reconnaissance (Crypto, Forensics, Stego, Misc)
+
+- Status: complete (P0 native scope); Web/OSINT/Hardware deferred by scope revision.
+- Implementation:
+  - `analysis::limits` — one set of resource caps (8 MiB read prefix, string /
+    entropy / zip / pcap / magic / XOR-key caps).
+  - `analysis::text` — encoding detection (base64/base32/hex/binary/url/
+    percent), classical ciphers (Caesar/ROT13/Atbash), single- and repeating-key
+    XOR, hash-format hints, index of coincidence, all with an explainable
+    `(reason, points)` score, a `Budget` (candidate/key caps + cancellation), and
+    per-method ranking so one family cannot crowd out another.
+  - `analysis::artifact` — magic scan, entropy profile, ZIP central directory,
+    PNG/GIF/JPEG/WAV/PDF structure, classic-PCAP packet summaries; bounded, no
+    extraction, no decompression.
+  - `analysis::triage` — deterministic multi-category scoring with named reasons;
+    several categories may be recommended; result labelled a lead, never a
+    confirmed classification.
+  - `analysis::category_facts` — single helper shared by `run` and `triage`.
+  - `rules.rs` — new `text_rules` and `artifact_rules` over `FactBundle.text` /
+    `.artifact`; findings keep schema v1 and cite typed evidence.
+  - Profiles: `crypto.text-triage`, `forensic.artifact-triage`,
+    `stego.artifact-triage`, `misc.artifact-triage` (native-only, optional
+    `identify`). CLI: `ctforge triage <challenge|PATH> [--path]`. REPL modules
+    `crypto`, `forensics`, `stego`, `misc` now `available`; `web` deferred.
+- Files changed: `analysis/{limits,text,artifact,triage}.rs` (new),
+  `analysis/mod.rs`, `rules.rs`, `run.rs`, `app/mod.rs`, `cli.rs`,
+  `workflow/profiles.rs`, `repl/{mod,session}.rs`, `tests/categories_v03.rs`
+  (new), `tests/repl_dispatch.rs`; docs `04-cli-specification.md`,
+  `14-architecture-decisions.md` (ADR-018), `competition-quickstart.md`,
+  `competition-validation-template.md`, `real-challenge-validation/v0.3.0-categories.md`.
+- Tests executed (under `MemoryMax=3G`, `CARGO_BUILD_JOBS=2`, serial):
+  `cargo fmt --check` pass; `cargo check --workspace --all-targets
+  --all-features` pass; `cargo clippy --workspace --all-targets --all-features
+  -D warnings` pass; `cargo test --workspace --all-features` → **318 passed,
+  0 failed** (3 Ghidra-gated ignored); `cargo build --release` pass (26.4s);
+  `cargo audit --no-fetch` → 0 vulnerabilities (1597 cached advisories; the
+  opportunistic DB refresh failed with a network error).
+- Real-artifact validation: see `real-challenge-validation/v0.3.0-categories.md`.
+  `duar` PWN regression unchanged (0 findings, completed); real PNG/ZIP triaged
+  and forensic-listed correctly; 31 MiB ZIP handled by prefix bounding.
+- Bugs found and fixed during development: PNG `appended_bytes` returned the
+  IEND offset instead of bytes-after-IEND; repeating-XOR candidates were crowded
+  out of the global cap by single-byte candidates (fixed with per-method quota);
+  clippy `manual_is_multiple_of`/collapsible-if nits.
+- Independent review (fresh-context subagent) found 8 issues; four were
+  truthfulness overclaims and all were fixed with regressions: GIF GCT not
+  skipped (missed comments/appended data); embedded-signature rule claimed
+  `ExactMagic`/High for incidental 3–5 byte substring hits (now signature-quality
+  gated, verified against `/usr/bin/perl` and prose); `RIFF` mislabelled
+  "RIFF/WAVE" at High; "binary" encoding mislabelled decimals; PDF `/JS`
+  substring overclaimed; ineffective PCAP cap; profile doc mismatch; `read_bounded`
+  short-read. Findings schema remains v1.
+- Remaining limitations: Crypto/Stego/PCAP validated on synthetic fixtures, not
+  real challenges; no archive extraction, no external stego/forensic tools wired
+  as adapters yet; Web/OSINT/Hardware deferred.
+
+## v0.3.1 — Competition stabilization & gap closure
+
+- Status: complete for P0 items implemented; P1 external adapters deferred.
+- duar investigation: historical 4 findings were pre-v0.2 placeholder
+  per-tool observations (removed by the rule-layer rewrite in `5078353`); 0 is
+  correct for a hardened, no-dangerous-import binary. Regression test
+  `tests/duar_regression.rs` (skips if the binary is absent).
+- Safe archive extraction (ZIP, stored+deflate) implemented with an in-house
+  bounded DEFLATE decoder (no new dependency), full security guard set, and a
+  `ctforge extract` command. Validated byte-exact against real `chall.zip` and
+  `chall(1).zip` (MD5 == Python `zipfile`); traversal/absolute/symlink/encrypted
+  all refused. See `stabilization/archive-extraction-security.md`.
+- Fixed: WAV was labelled "RIFF container (uncertain)" even when its structure
+  parsed; triage now prefers a confirmed structural parse (`WAV audio 44100`),
+  while a real AVI stays "RIFF container (uncertain)". Regression test added.
+- Resource safety: serial gates under `MemoryMax=3G`, `CARGO_BUILD_JOBS=2`; no
+  fuzzing. Audited the prior "2,300-artifact" claim — it was a bounded seeded
+  corpus smoke test (one process at a time), not a fuzz engine; no RAM measured;
+  `/tmp` corpora cleaned.
+- Real-category validation: PNG/ZIP×2/PDF/WAV/AVI validated; crypto and PCAP are
+  synthetic-only (no suitable local artifact). Provenance stated in
+  `stabilization/category-validation-matrix.md`.
+- Deferred (honest): external forensic/stego adapters, TAR/GZIP extraction,
+  ZIP64, CRC verification, clean-container test.
+- Files: `analysis/{inflate,archive}.rs` (new), `analysis/mod.rs`,
+  `analysis/triage.rs`, `app/mod.rs`, `cli.rs`, `tests/{archive_extract,
+  duar_regression}.rs` (new); docs under `docs/stabilization/`, CLI spec,
+  quickstart, this log.
+- Gates (serial, `MemoryMax=3G`, `CARGO_BUILD_JOBS=2`): fmt pass; clippy
+  `-D warnings` pass; check pass; test **337 passed, 0 failed** (+1 duar
+  regression = 338 total across binaries); build release pass (24.4s);
+  `cargo audit --no-fetch` 0 vulns.
+- Not tagged, not pushed, not released.
+
+## v0.3.2 — Competition readiness
+
+- Status: P0 complete; P1 partial (external adapters honest-deferred).
+- ZIP CRC-32 + declared-size verification added (`analysis/crc32.rs`,
+  `analysis/archive.rs`); corrupt/truncated entries refused with typed errors;
+  partial output cleaned on failure. Real `chall.zip` CRC `0xA862FAE1` matches
+  Python. 12 archive unit tests + 6 CLI tests.
+- PCAP linktype-aware decoding (Ethernet/raw-IP-101/SLL-113). Bug fixed: raw-IP
+  captures previously decoded as "unknown". Cross-checked vs tcpdump: tcp=1,
+  udp=1, packet count 2 == capinfos.
+- exiftool adapter (`forensics.exiftool`) with exact argv, JSON parse, volatile-key
+  drop, metadata finding, tool-registry entry; validated on real PNG + 4 contract
+  tests (missing-tool path included).
+- Full pipeline verified across all six categories on real artifacts; duar PWN
+  unchanged (0 findings, analyzed).
+- Gates (serial, `MemoryMax=3G`): fmt pass, clippy `-D warnings` pass, check pass,
+  test **354 passed, 0 failed**, release pass (24.9s). `cargo audit` fresh DB
+  fetch failed (network reset); `--no-fetch` 0 vulns (cache may be stale).
+- Honest deferrals: binwalk/zsteg/steghide adapters unwired; crypto real-challenge
+  validation blocked (no offline artifact); TAR/GZIP, ZIP64 unsupported;
+  clean-container test skipped.
+- Docs: `docs/stabilization-v0.3.2/`. Not tagged/pushed/released.
+
+## Operational readiness audit (2026-12-04)
+
+- Status: audit complete; **four P1 defects open and unfixed** (resource gate
+  barred compile/test, so fixes were specified, not applied).
+- Constraint: MemAvailable stayed 2.4–4.2 GiB (< the 6 GiB gate), so fresh
+  `fmt/check/clippy/test/build` and `cargo audit` were **deferred**, not passed.
+  Prebuilt (current) test binaries were run under a 3 GiB cgroup and pass except
+  two stale builds.
+- Verified good: startup/CLI/exit codes, workspace lifecycle, corrupt-metadata
+  recovery, artifact verify, all six categories end-to-end, graceful missing-tool
+  and Ghidra-absent behaviour, ZIP extraction guards, no orphan processes,
+  bounded memory (100 MB intake ~5 MB RSS; 20 MB triage ~13 MB RSS), binary runs
+  outside the repo. `duar` zero-finding regression still correct.
+- Open P1: (R1) `relative_path` read-containment bypass via tampered manifest —
+  empirically reads outside-workspace bytes into findings; (R2) run records the
+  stored hash without re-hashing and reports `completed` over a tampered or
+  vanished input; (R3) `findings list <CHALLENGE>` ignored; (R4) per-challenge
+  report leaks other challenges' execution failures. Cache is inert (key correct,
+  not wired). Several P2/P3 documented.
+- Files: `operational-readiness/` (operational-audit, reliability-matrix,
+  performance-benchmarks, resource-usage, cache-correctness, data-integrity,
+  external-tool-compatibility, daily-usage-simulation, known-operational-risks,
+  final-readiness-report); index + task tracker updated (T220–T228).
+- Verdict: usable today via challenge ids + explicit profiles; **not** release
+  ready until P1s are fixed and the deferred gates pass. Not tagged/pushed.

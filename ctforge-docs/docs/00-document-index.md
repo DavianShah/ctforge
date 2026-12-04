@@ -23,6 +23,11 @@ Read `README.md` and `AGENTS.md` first. This index describes which document gove
 | Performance baseline | `performance-baseline.md` | Measured local results; no invented claims |
 | Real-challenge validation | `real-challenge-validation/` | Actual runs on local binaries; provenances stated |
 | v0.2.0 release readiness | `release-readiness-v0.2.0.md` | Gates, validation, review outcomes |
+| v0.3.0 release readiness | `release-readiness-v0.3.0.md` | Multi-category gates, validation, limits |
+| Competition use | `competition-quickstart.md`, `competition-validation-template.md` | Time-pressured workflow; per-challenge record |
+| v0.3.1 stabilization | `stabilization/` | duar investigation, archive-extraction security, validation matrix, readiness |
+| v0.3.2 readiness | `stabilization-v0.3.2/` | gap audit, CRC/PCAP/exiftool validation, release readiness |
+| Operational readiness audit | `operational-readiness/` | Reliability, resource, cache, integrity, compatibility, daily-use simulation, open risks, final verdict |
 
 ## Conflict resolution
 
