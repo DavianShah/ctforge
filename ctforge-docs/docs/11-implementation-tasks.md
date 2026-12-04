@@ -139,6 +139,11 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 - [x] **T086** REPL registers `pwn` as available; `profiles` lists all four.
 - [x] **T087** Real-challenge validation on eight local binaries, with an honest
   provenance limit; determinism verified (`real-challenge-validation/`).
+- [x] **T088** Security and integration review; P1/P2 findings fixed and
+  regression-tested.
+  - Acceptance: Ghidra script is exe-relative only; ELF parser bounded under
+    crafted overlapping sections; checked offset arithmetic; export size cap. All
+    covered by tests.
 
 ## Post-MVP backlog
 

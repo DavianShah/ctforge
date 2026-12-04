@@ -22,6 +22,7 @@ Read `README.md` and `AGENTS.md` first. This index describes which document gove
 | Terminology | `16-glossary.md` | Use terms consistently |
 | Performance baseline | `performance-baseline.md` | Measured local results; no invented claims |
 | Real-challenge validation | `real-challenge-validation/` | Actual runs on local binaries; provenances stated |
+| v0.2.0 release readiness | `release-readiness-v0.2.0.md` | Gates, validation, review outcomes |
 
 ## Conflict resolution
 

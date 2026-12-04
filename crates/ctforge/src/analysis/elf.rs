@@ -41,7 +41,6 @@ const PF_X: u32 = 1;
 const SHT_STRTAB: u32 = 3;
 const SHT_RELA: u32 = 4;
 const SHT_DYNAMIC: u32 = 6;
-const SHT_NOBITS: u32 = 8;
 const SHT_REL: u32 = 9;
 const SHT_DYNSYM: u32 = 11;
 
@@ -304,7 +303,9 @@ pub fn analyze_bytes(data: &[u8]) -> Result<ElfFacts, AnalysisError> {
     let mut dynamic: Vec<(i64, u64)> = Vec::new();
     if let Some(sec) = sections
         .iter()
-        .find(|s| s.sh_type == SHT_DYNAMIC && s.sh_type != SHT_NOBITS)
+        // A `SHT_DYNAMIC` section carries its bytes directly (it is never
+        // `SHT_NOBITS`), so the type check alone is sufficient.
+        .find(|s| s.sh_type == SHT_DYNAMIC)
     {
         read_dynamic(&r, sec.offset, sec.size, header.bits, &mut dynamic)?;
     } else if let Some(ph) = programs.iter().find(|p| p.p_type == PT_DYNAMIC) {
