@@ -94,6 +94,35 @@ This file records baseline decisions. New decisions should be appended with date
 - Migration/compatibility impact: Renaming later (rebrand) means one `Cargo.toml` edit plus docs; no persisted data exists at T000.
 - Supersedes: none.
 
+## ADR-013 — Interactive REPL is a presentation layer over the same dispatcher
+
+- Date: 2026-12-04
+- Status: Accepted
+- Context: Users want an interactive terminal experience (banner, prompt,
+  module context) like traditional cyber CLI frameworks, without forking the
+  command logic or breaking the one-shot CLI. ADR-009 deferred a full TUI; a
+  line-oriented REPL is a smaller, safer subset.
+- Decision: Add an interactive REPL (`src/repl`) launched by a bare `ctforge` on
+  an interactive stdin. It tokenizes input (quote-aware, no shell), parses into
+  the **same** `cli::Cli`, and calls the **same** `app::run`. Meta-commands
+  (`modules`, `use`, `back`, `workspace`, `profiles`, `clear`, `exit`) only
+  mutate session context (prompt module, injected `-w` workspace). Line editing
+  and history use `rustyline` (established, narrow feature set); no heavy TUI.
+- Alternatives considered:
+  - Duplicate command logic in the REPL — rejected (would drift from the CLI).
+  - Ratatui full-screen TUI — rejected for MVP weight; ADR-009 still governs.
+  - Blocks with custom terminal handling — rejected in favor of `rustyline`.
+- Consequences: Two entry paths (one-shot, interactive) share one dispatcher.
+  Non-TTY bare invocation must not block: it prints usage and exits 2.
+  Interactive-only context (module/workspace) is presentation state, not domain
+  state, and is not persisted.
+- Security impact: REPL input is never shell-interpreted; every dispatched
+  command preserves argument-vector execution, workspace containment, and the
+  no-execute/no-network defaults.
+- Migration/compatibility impact: One-shot usage is unchanged; the only change
+  is that bare `ctforge` on a TTY now opens the REPL instead of printing usage.
+- Supersedes: none (refines ADR-009 for the CLI subset).
+
 ## ADR template
 
 ```text

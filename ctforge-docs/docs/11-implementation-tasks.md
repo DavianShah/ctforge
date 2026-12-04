@@ -105,6 +105,11 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
 - [x] **T071** Run end-to-end workflow against synthetic ELF fixture.
 - [x] **T072** Record baseline performance and resource behavior.
 - [-] **T073** Tag first MVP release after Definition of Done passes.
+- [x] **T074** Interactive REPL mode (banner, module/workspace context, line
+  editing, meta-commands) over the same dispatcher.
+  - Acceptance: bare `ctforge` on a TTY opens the REPL; non-TTY prints usage and
+    exits 2 without blocking; commands reuse `app::run`; only implemented modules
+    advertised; quoted paths and workspace switching work; one-shot CLI unchanged.
 
 ## Post-MVP backlog
 

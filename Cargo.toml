@@ -19,6 +19,7 @@ clap = { version = "4", features = ["derive", "env"] }
 tokio = { version = "1", features = ["process", "time", "sync", "rt", "macros", "io-util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+rustyline = { version = "19", default-features = false, features = ["with-file-history", "custom-bindings"] }
 libc = "0.2"
 assert_cmd = "2"
 predicates = "3"

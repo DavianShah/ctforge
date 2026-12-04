@@ -151,3 +151,56 @@ ctforge run <challenge> --profile pwn-debug
 ## 11. Future remote challenge flow
 
 Remote interaction is post-MVP. The user must provide the exact competition-supplied host/port or endpoint and confirm scope. No host discovery, port scanning, or broad network enumeration should happen implicitly. The tool records the target, time, commands, and network action in the run report.
+
+## 12. Interactive session (REPL)
+
+Running `ctforge` with no arguments on a terminal opens an interactive session.
+Every command is the same command you can run one-shot; the REPL only adds a
+prompt, module/workspace context, and line editing.
+
+```text
+$ ctforge
+  ______ _______ ______ _____   ____   _____ ______
+ ... banner, AI-free / local-first identity, welcome ...
+
+CTFORGE> workspace use ~/ctf/agrihack
+Active workspace set to /home/you/ctf/agrihack
+
+CTFORGE[agrihack]> modules
+Modules:
+  [available] reverse    Static ELF triage: identify, strings, readelf, checksec
+  [planned] forensics    PCAP, YARA, binwalk, metadata (planned)
+  ...
+
+CTFORGE[agrihack]> challenge add "~/Downloads/duar" -n "AgriHack - duar"
+Added challenge <id> (artifact <id>, sha256 <digest>)
+
+CTFORGE[agrihack]> use reverse
+Entered 'reverse' module (Reverse Engineering) — ...
+
+CTFORGE(reverse)[agrihack]> plan <challenge-id>
+Plan: reverse.elf-triage v0.1.0 (Static)
+  ...
+
+CTFORGE(reverse)[agrihack]> run <challenge-id>
+Run <run-id>: reverse.elf-triage (completed)
+  identify [system.file]: succeeded
+  ...
+
+CTFORGE(reverse)[agrihack]> findings list
+CTFORGE(reverse)[agrihack]> report <challenge-id> --format md
+CTFORGE(reverse)[agrihack]> back
+CTFORGE[agrihack]> exit
+```
+
+Expected behavior:
+- The banner, identity, welcome and `CTFORGE>` prompt appear at startup.
+- `modules` shows only implemented modules as `available`; others are `planned`
+  and cannot be entered (`use forensics` is refused).
+- `workspace use <path>` sets the active workspace for the whole session; all
+  later commands use it. `~` expands to the home directory.
+- Quoted paths with spaces work (`challenge add "my file.bin"`).
+- Line editing/history/arrow keys/tab completion are available; Ctrl+C clears
+  the current line without quitting; Ctrl+D or `exit` leaves.
+- Non-interactive use is unchanged: piping into `ctforge` with no subcommand
+  prints usage and exits 2 without waiting.

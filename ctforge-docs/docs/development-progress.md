@@ -821,3 +821,33 @@ Addresses B1/B2/B3 and the security findings from the release-readiness audit.
 - Clean container `rust:1.95-slim` (no `file`): fmt/clippy/check/release-build OK;
   tests all pass.
 - `cargo audit`: 0 vulnerabilities, 0 warnings.
+
+## T074 — Interactive REPL mode
+
+- Status: complete
+- Implementation: new `src/repl` (presentation layer) + `src/repl_entry.rs`
+  (entry selection). Bare `ctforge` on an interactive stdin launches the REPL;
+  `--help`/`--version` still go to Clap; non-TTY bare invocation prints usage to
+  stderr and exits 2 without blocking. Each REPL line is tokenized (quote-aware,
+  no shell/globbing/variable expansion) into the **same** `cli::Cli` and
+  dispatched through the **same** `app::run` — no duplicated logic. Meta-commands
+  (`help`, `modules`, `use`, `back`, `workspace show|use`, `profiles`, `clear`,
+  `exit`/`quit`) mutate session context only: active module (prompt) and active
+  workspace (injected as `-w`). Line editing/history/arrows/tab-completion via
+  `rustyline` (narrow features: with-file-history, custom-bindings). Banner +
+  AI-free/local-first identity + welcome. Ctrl+C clears the line without exiting;
+  Ctrl+D/`exit` leaves. Only `reverse` is `available`; other modules show
+  `planned` and `use` refuses them. Dep: rustyline 19.
+- Files changed: `Cargo.toml`, `crates/ctforge/Cargo.toml`, `src/lib.rs`,
+  `src/main.rs`, `src/repl/{mod,banner,session}.rs`, `src/repl_entry.rs`,
+  `tests/{repl_dispatch,repl_tty}.rs`, docs (04, 02, 06, 11, 14 ADR-013),
+  `AGENTS.md`/`CLAUDE.md` not required (layout unchanged).
+- Tests executed: `cargo test --workspace --all-features` — 228 passed
+  (+13 REPL unit, +4 dispatch integration, +3 TTY/startup, +1 parse/entry).
+- Verification: fmt / clippy `--all-features -D warnings` / check / test all
+  pass; release build OK. Manual pty session verified banner, `modules`
+  availability, `use reverse` contextual prompt `CTFORGE(reverse)[agrihack]>`,
+  `challenge add` with a space-containing quoted path, workspace switch.
+- Remaining issues: tab completion covers first-word command/module names only;
+  `profiles` lists the single built-in profile. TUI (Ratatui, T108) remains a
+  separate post-MVP item.

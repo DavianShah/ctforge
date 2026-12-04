@@ -11,7 +11,7 @@ The Rust application is the **control plane**. External programs are **analysis 
 ```text
 ┌─────────────────────────────────────────────────────┐
 │ CLI / Presentation                                   │
-│ Clap commands · terminal output · JSON · future TUI │
+│ Clap commands · terminal output · JSON · REPL        │
 ├─────────────────────────────────────────────────────┤
 │ Application Use Cases                                │
 │ init · add artifact · plan · run · findings · report │
@@ -66,6 +66,27 @@ Forbidden:
 - A Ghidra adapter importing the CLI crate.
 - Reporting executing tools.
 - A tool parser mutating challenge source files.
+
+### 4.1 Interactive REPL boundary
+
+The interactive REPL (`src/repl`) is a **presentation** layer, not a second
+application. It:
+- tokenizes a line (quote-aware, no shell interpretation),
+- parses the tokens into the **same** `cli::Cli` the one-shot binary uses,
+- calls the **same** `app::run` dispatcher (and therefore the same storage,
+  runtime and adapter code paths).
+
+It adds only presentation concerns: line editing/history (rustyline), a
+module/workspace-aware prompt, and a small set of meta-commands (`modules`,
+`use`, `back`, `workspace`, `profiles`, `clear`, `exit`). Meta-commands mutate
+session *context* only (active module for the prompt, active workspace injected
+as the global `-w`). No business logic is duplicated. The REPL never executes a
+shell and never runs a challenge binary; all dispatched commands keep their
+existing safety checks.
+
+Entry-point selection lives in the binary (`src/repl_entry.rs`): a bare `ctforge`
+on an interactive stdin launches the REPL; otherwise Clap handles the one-shot
+path. Non-TTY bare invocation prints usage and exits `2` without blocking.
 
 ## 5. Main data flow
 

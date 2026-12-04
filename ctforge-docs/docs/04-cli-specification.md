@@ -153,3 +153,40 @@ Do not collapse all non-success cases into a generic `failed` label.
 ## 7. Interactive mode
 
 A REPL/TUI is not an MVP blocker. Later interactive mode must be a UI over the same application use cases; it must not implement separate business logic. All actions available in the TUI should have command equivalents where practical.
+
+### 7.1 Interactive REPL (implemented)
+
+Running `ctforge` with **no subcommand on an interactive terminal** launches a
+REPL. `ctforge --help` still prints standard Clap help. When stdin is **not** a
+TTY, a bare `ctforge` prints usage to stderr and exits `2` — it never blocks
+waiting for input.
+
+Startup shows the CTFORGE banner, the AI-free / local-first identity, a welcome
+message, and the prompt `CTFORGE>`. Inside a module the prompt becomes
+`CTFORGE(<module>)>`; with an active workspace it appends `[<name>]`
+(e.g. `CTFORGE(reverse)[agrihack]>`).
+
+Commands reuse the same dispatcher and service layer as the one-shot CLI. Each
+REPL command is parsed into the same `Cli` and run through `app::run`; there is
+no separate interactive business logic.
+
+Meta-commands:
+- `help` — list commands (context-aware).
+- `modules` — list modules with availability (`available` / `planned`).
+- `use <module>` — enter an available module; unavailable modules are refused.
+- `back` — leave the module context.
+- `workspace` / `workspace show` — show the active workspace.
+- `workspace use <path>` — set the active workspace for the session (`~` expands).
+- `profiles` — list workflow profiles (typically inside a module).
+- `clear` — clear the screen.
+- `exit` / `quit` — leave the REPL.
+
+All other commands (`status`, `tools`, `challenge`, `artifact`, `inspect`,
+`plan`, `run`, `findings`, `report`, `config`) accept the same arguments as the
+CLI and are dispatched unchanged against the active workspace. Line editing,
+history (persisted), arrow-key navigation and tab completion for command/module
+names are provided. Ctrl+C abandons the current line without leaving the REPL;
+Ctrl+D or `exit` leaves it.
+
+Only implemented modules and profiles are presented as usable. Modules without
+an implementation are marked `planned` and cannot be entered.

@@ -12,6 +12,7 @@ pub mod domain;
 pub mod exit;
 pub mod fingerprint;
 pub mod logging;
+pub mod repl;
 pub mod reporting;
 pub mod run;
 pub mod runtime;
