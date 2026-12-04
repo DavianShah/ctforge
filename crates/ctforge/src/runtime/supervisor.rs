@@ -280,6 +280,46 @@ mod tests {
         assert_eq!(out.stdout.len(), 4);
     }
 
+    /// A grandchild in the *same* process group must be killed on timeout, not
+    /// left orphaned. This is the realistic descendant case (a tool that forks a
+    /// worker without `setsid`). A grandchild that deliberately calls `setsid`
+    /// escapes the group and is a documented residual (`08-security-model.md` §4).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_kills_descendant_in_same_group() {
+        let pidfile =
+            std::env::temp_dir().join(format!("ctforge-grandchild-{}", std::process::id()));
+        let _ = std::fs::remove_file(&pidfile);
+        let pidfile_str = pidfile.display().to_string();
+
+        // The shell spawns a background `sleep` (grandchild, same group), writes
+        // its PID to the pidfile, then blocks. On timeout the whole group is
+        // killed, so the grandchild must be gone.
+        let script = format!("sleep 30 & echo $! > '{pidfile_str}'; wait");
+        let mut s = InvocationSpec::new(
+            "/bin/sh",
+            vec![OsString::from("-c"), OsString::from(script)],
+        );
+        s.timeout = Duration::from_millis(400);
+
+        let runner = ProcessRunner::static_only();
+        let out = runner.run(&s).await.unwrap();
+        assert!(out.timed_out);
+
+        // Read the grandchild PID and confirm it is not alive.
+        let grandchild = std::fs::read_to_string(&pidfile)
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok());
+        let _ = std::fs::remove_file(&pidfile);
+        if let Some(pid) = grandchild {
+            // Give the kernel a moment to reap the killed group.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            // SAFETY: `kill(pid, 0)` only probes existence; no pointer deref.
+            let alive = unsafe { libc::kill(pid, 0) } == 0;
+            assert!(!alive, "grandchild {pid} survived the process-group kill");
+        }
+    }
+
     #[tokio::test]
     async fn timeout_kills_and_is_flagged() {
         let runner = ProcessRunner::static_only();

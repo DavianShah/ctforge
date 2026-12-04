@@ -109,13 +109,22 @@ pub fn diagnose(path: &Path) -> StorageResult<WorkspaceHealth> {
 
 /// Validate every challenge document; corrupt ones are reported, not fatal.
 fn inspect_challenges(ws: &Workspace, health: &mut WorkspaceHealth) {
-    let dir = ws.root().join("challenges");
+    // Contain the challenges directory so a symlinked `challenges/` cannot make
+    // us read outside the workspace.
+    let dir = match crate::storage::resolve_within(ws.root(), Path::new("challenges")) {
+        Ok(p) => p,
+        Err(_) => return,
+    };
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_dir() {
+            continue;
+        }
+        // Skip entries whose real path escapes the workspace (symlink defense).
+        if crate::storage::resolve_within(ws.root(), &path).is_err() {
             continue;
         }
         let doc = path.join("challenge.json");

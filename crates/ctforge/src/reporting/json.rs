@@ -126,7 +126,12 @@ fn to_json_finding(f: &Finding) -> JsonFinding {
 /// Runs written by later workflow execution carry task results here; MVP run
 /// persistence is minimal, so absence yields an empty list rather than an error.
 fn collect_execution_failures(ws: &Workspace) -> StorageResult<Vec<JsonExecutionFailure>> {
-    let runs_dir = ws.root().join("runs");
+    // Contain the runs directory by canonicalizing it via resolve_within; a
+    // symlinked `runs/` that escapes the workspace is rejected, not followed.
+    let runs_dir = match crate::storage::resolve_within(ws.root(), std::path::Path::new("runs")) {
+        Ok(p) => p,
+        Err(_) => return Ok(Vec::new()),
+    };
     if !runs_dir.is_dir() {
         return Ok(Vec::new());
     }
@@ -138,6 +143,10 @@ fn collect_execution_failures(ws: &Workspace) -> StorageResult<Vec<JsonExecution
     for entry in entries.flatten() {
         let run = entry.path();
         if !run.is_dir() {
+            continue;
+        }
+        // Skip entries whose real path escapes the workspace (symlink defense).
+        if crate::storage::resolve_within(ws.root(), &run).is_err() {
             continue;
         }
         let run_id = run

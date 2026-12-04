@@ -46,6 +46,51 @@ pub enum ExecutionClass {
     RemoteScoped,
 }
 
+impl ExecutionClass {
+    /// The more restrictive of two classes. `Static < DynamicLocal < RemoteScoped`
+    /// in restrictiveness. Used so a task declared dynamic cannot be downgraded
+    /// to static by an adapter's plan (or vice versa): the stricter wins.
+    pub fn most_restrictive(self, other: Self) -> Self {
+        fn rank(c: ExecutionClass) -> u8 {
+            match c {
+                ExecutionClass::Static => 0,
+                ExecutionClass::DynamicLocal => 1,
+                ExecutionClass::RemoteScoped => 2,
+            }
+        }
+        if rank(self) >= rank(other) {
+            self
+        } else {
+            other
+        }
+    }
+}
+
+#[cfg(test)]
+mod execution_class_tests {
+    use super::ExecutionClass;
+
+    #[test]
+    fn most_restrictive_prefers_dynamic_over_static() {
+        assert_eq!(
+            ExecutionClass::Static.most_restrictive(ExecutionClass::DynamicLocal),
+            ExecutionClass::DynamicLocal
+        );
+        assert_eq!(
+            ExecutionClass::DynamicLocal.most_restrictive(ExecutionClass::Static),
+            ExecutionClass::DynamicLocal
+        );
+        assert_eq!(
+            ExecutionClass::RemoteScoped.most_restrictive(ExecutionClass::DynamicLocal),
+            ExecutionClass::RemoteScoped
+        );
+        assert_eq!(
+            ExecutionClass::Static.most_restrictive(ExecutionClass::Static),
+            ExecutionClass::Static
+        );
+    }
+}
+
 /// Lifecycle state of a task within a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
