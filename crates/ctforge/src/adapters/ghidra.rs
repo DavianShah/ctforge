@@ -1,70 +1,192 @@
-//! Ghidra Headless adapter — detection and invocation builder (T055).
+//! Ghidra Headless adapter — detection, invocation building and export parsing.
 //!
-//! Class: static. Builds `analyzeHeadless` invocations. Ghidra is optional and
-//! is **not** installed in CI, so this adapter is validated by fixture-based unit
-//! tests only (`07-tool-adapter-contract.md` §7, `10-testing-strategy.md` §6):
-//! - uses a unique per-execution project directory to avoid project-lock
-//!   collisions;
-//! - passes the binary path and script args as separate process arguments
-//!   (never a shell string);
-//! - caps analysis time with a long but finite timeout;
-//! - records Ghidra version and script hash for evidence.
+//! Class: static. Ghidra is optional.
 //!
-//! Running an actual analysis is gated behind an explicit configured path and is
-//! never part of the default static profile.
+//! Two launchers exist and they are **not interchangeable**:
+//! - `analyzeHeadless` runs scripts under Ghidra's bundled Jython. Ghidra 11.x
+//!   ships Jython; Ghidra ≥ 12 does not, so a `.py` post-script fails with
+//!   "Ghidra was not started with PyGhidra".
+//! - `pyghidraRun --headless` runs the same analyzer through PyGhidra (Python
+//!   3). It requires `pyghidra` to be importable by the Python it selects.
+//!
+//! [`GhidraLauncher::detect`] probes both and records which one is usable, so a
+//! deep profile degrades to an honest skip instead of a silent failure.
+//!
+//! `plan()` never touches the filesystem: project and export directories are
+//! derived from the run directory and created by the executor
+//! (`14-architecture-decisions.md` ADR-017).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{AdapterMeta, ParseOutcome, ToolAdapter};
+use crate::adapters::ghidra_export::GhidraExport;
 use crate::domain::ExecutionClass;
 use crate::runtime::{ExecutionOutcome, InvocationSpec};
 
 /// Parser version.
-pub const PARSER_VERSION: &str = "ghidra-json-1";
+pub const PARSER_VERSION: &str = "ghidra-json-2";
 
-/// Environment variable to point at a Ghidra install root.
+/// Environment variable pointing at a Ghidra install root.
 pub const GHIDRA_HOME_VAR: &str = "GHIDRA_HOME";
+
+/// How the analyzer is launched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhidraLauncher {
+    /// `support/analyzeHeadless` (Jython scripts).
+    AnalyzeHeadless,
+    /// `support/pyghidraRun --headless` (PyGhidra / Python 3 scripts).
+    PyGhidraRun,
+}
+
+impl GhidraLauncher {
+    pub fn executable(self) -> &'static str {
+        match self {
+            GhidraLauncher::AnalyzeHeadless => "analyzeHeadless",
+            GhidraLauncher::PyGhidraRun => "pyghidraRun",
+        }
+    }
+}
+
+/// A launcher that resolved and how its script support looks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GhidraInstall {
+    pub launcher: GhidraLauncher,
+    pub executable: PathBuf,
+    /// Ghidra version from `Ghidra/application.properties`, when readable.
+    pub version: Option<String>,
+    /// True when the launcher can execute a Python post-script.
+    pub python_scripts: bool,
+}
+
+/// Discover the bundled post-script shipped in the repository.
+///
+/// Looked up relative to the running executable (installed layout) and the
+/// current directory (developer layout). Absence is `None`, never an error.
+pub fn discover_script() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("scripts/ghidra/ctforge_export.py"));
+        candidates.push(dir.join("../scripts/ghidra/ctforge_export.py"));
+        candidates.push(dir.join("../../scripts/ghidra/ctforge_export.py"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("scripts/ghidra/ctforge_export.py"));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Read the Ghidra version from an install root.
+pub fn install_version(home: &Path) -> Option<String> {
+    let props = std::fs::read_to_string(home.join("Ghidra/application.properties")).ok()?;
+    props
+        .lines()
+        .find_map(|l| l.strip_prefix("application.version="))
+        .map(|v| v.trim().to_string())
+}
+
+/// Every candidate launcher executable under a Ghidra home, in preference order.
+///
+/// PyGhidra is preferred when a Python post-script is configured because
+/// Ghidra 12 ships no Jython; otherwise the classic analyzer is preferred.
+pub fn candidates(home: &Path, prefer_python: bool) -> Vec<(GhidraLauncher, PathBuf)> {
+    let headless = home.join("support").join("analyzeHeadless");
+    let pyghidra = home.join("support").join("pyghidraRun");
+    let mut out = Vec::new();
+    if prefer_python {
+        if pyghidra.is_file() {
+            out.push((GhidraLauncher::PyGhidraRun, pyghidra));
+        }
+        if headless.is_file() {
+            out.push((GhidraLauncher::AnalyzeHeadless, headless));
+        }
+    } else {
+        if headless.is_file() {
+            out.push((GhidraLauncher::AnalyzeHeadless, headless));
+        }
+        if pyghidra.is_file() {
+            out.push((GhidraLauncher::PyGhidraRun, pyghidra));
+        }
+    }
+    out
+}
 
 /// The Ghidra Headless adapter.
 #[derive(Debug, Clone, Default)]
 pub struct GhidraAdapter {
-    /// Explicit path to `analyzeHeadless`. Overrides `GHIDRA_HOME`.
+    /// Explicit launcher path, overriding `$GHIDRA_HOME` discovery.
     pub analyze_headless: Option<PathBuf>,
-    /// Path to the export post-script. When set, the invocation includes
-    /// `-postScript <script> <output> <schema_version>` so analysis produces
-    /// structured JSON. When `None`, only analysis runs (legacy behavior).
+    /// Launcher to use when `analyze_headless` is set explicitly.
+    pub launcher: Option<GhidraLauncher>,
+    /// Post-script producing the versioned JSON export.
     pub script_path: Option<PathBuf>,
-    /// Directory to write the export JSON into (per-execution). Defaults to the
-    /// project location when unset.
+    /// Per-run project directory (created by the executor, never by `plan`).
+    pub project_dir: Option<PathBuf>,
+    /// Per-run export directory.
     pub export_dir: Option<PathBuf>,
 }
 
 impl GhidraAdapter {
-    /// Resolve the `analyzeHeadless` executable.
-    ///
-    /// Order: explicit path, then `$GHIDRA_HOME/support/analyzeHeadless`.
-    pub fn resolve_executable(&self) -> Option<PathBuf> {
-        if let Some(p) = &self.analyze_headless {
-            return if p.is_file() { Some(p.clone()) } else { None };
+    /// Resolve the launcher executable from an explicit path then `$GHIDRA_HOME`.
+    pub fn resolve_install(&self) -> Option<GhidraInstall> {
+        if let Some(path) = &self.analyze_headless {
+            if !path.is_file() {
+                return None;
+            }
+            let launcher = self.launcher.unwrap_or_else(|| launcher_from_name(path));
+            let home = path.parent().and_then(|p| p.parent());
+            return Some(GhidraInstall {
+                launcher,
+                executable: path.clone(),
+                version: home.and_then(install_version),
+                python_scripts: launcher == GhidraLauncher::PyGhidraRun,
+            });
         }
-        let home = std::env::var_os(GHIDRA_HOME_VAR)?;
-        let candidate = PathBuf::from(home).join("support").join("analyzeHeadless");
-        if candidate.is_file() {
-            Some(candidate)
-        } else {
-            None
-        }
+
+        let home = PathBuf::from(std::env::var_os(GHIDRA_HOME_VAR)?);
+        let prefer_python = self.script_path.is_some();
+        let (launcher, executable) = candidates(&home, prefer_python).into_iter().next()?;
+        Some(GhidraInstall {
+            launcher,
+            executable,
+            version: install_version(&home),
+            python_scripts: launcher == GhidraLauncher::PyGhidraRun,
+        })
     }
 
-    /// The export JSON path this adapter will request from the post-script.
-    pub fn export_path(&self, input_path: &Path) -> PathBuf {
-        let base = self
-            .export_dir
+    /// Kept for callers that only need the executable path.
+    pub fn resolve_executable(&self) -> Option<PathBuf> {
+        self.resolve_install().map(|i| i.executable)
+    }
+
+    /// The export JSON path the post-script writes.
+    pub fn export_path(&self) -> PathBuf {
+        self.export_dir
             .clone()
-            .unwrap_or_else(|| unique_project_location(input_path));
-        base.join("ctforge_export.json")
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("ctforge_export.json")
+    }
+
+    /// The project directory the analyzer will write.
+    pub fn project_location(&self) -> PathBuf {
+        self.project_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("ghidra"))
+    }
+}
+
+fn launcher_from_name(path: &Path) -> GhidraLauncher {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if name.contains("pyghidra") {
+        GhidraLauncher::PyGhidraRun
+    } else {
+        GhidraLauncher::AnalyzeHeadless
     }
 }
 
@@ -72,46 +194,42 @@ impl ToolAdapter for GhidraAdapter {
     fn meta(&self) -> AdapterMeta {
         AdapterMeta {
             id: "reverse.ghidra-headless",
-            adapter_version: "0.1.0",
+            adapter_version: "0.2.0",
             execution_class: ExecutionClass::Static,
         }
     }
 
-    /// Build an analyzeHeadless invocation.
-    ///
-    /// `project_dir` must be unique per execution; callers pass a fresh
-    /// directory. `script_path` and `script_args` are passed as separate argv
-    /// entries.
     fn plan(&self, input_path: &Path, _cwd: &Path) -> InvocationSpec {
-        // A placeholder executable: resolution happens at run time via
-        // `resolve_executable`. Dry-run rendering shows the resolved path when
-        // available. This keeps `plan()` total (never panics / never shells).
-        let program = self
-            .resolve_executable()
-            .unwrap_or_else(|| PathBuf::from("analyzeHeadless"));
+        // Placeholder stays "analyzeHeadless" when nothing resolves so dry-run
+        // renders honestly rather than inventing a path.
+        let install = self.resolve_install();
+        let (program, launcher) = match &install {
+            Some(i) => (i.executable.clone(), i.launcher),
+            None => (
+                PathBuf::from("analyzeHeadless"),
+                GhidraLauncher::AnalyzeHeadless,
+            ),
+        };
 
-        // Unique project directory per execution, avoiding Ghidra project-lock
-        // collisions. The name carries a process-id + nanosecond id so concurrent
-        // runs of the same binary never share a project. analyzeHeadless requires
-        // the project *location* directory to exist, so create it now.
-        let project_location = unique_project_location(input_path);
-        let _ = std::fs::create_dir_all(&project_location);
+        let project_location = self.project_location();
+        // Unique, deterministic-enough name per call; the executor passes a
+        // fresh run directory per execution in normal use.
         let project_name = format!("ctforge-{}", project_id(input_path));
 
-        // Documented analyzeHeadless usage:
         //   analyzeHeadless <project_location> <project_name> -import <file> ...
-        let mut args = vec![
-            OsString::from(&project_location),
-            OsString::from(&project_name),
-            OsString::from("-import"),
-            input_path.as_os_str().to_os_string(),
-            OsString::from("-overwrite"),
-        ];
+        //   pyghidraRun --headless <project_location> <project_name> -import <file> ...
+        let mut args: Vec<OsString> = Vec::new();
+        if launcher == GhidraLauncher::PyGhidraRun {
+            args.push(OsString::from("--headless"));
+        }
+        args.push(project_location.into_os_string());
+        args.push(OsString::from(&project_name));
+        args.push(OsString::from("-import"));
+        args.push(input_path.as_os_str().to_os_string());
+        args.push(OsString::from("-overwrite"));
 
-        // When a post-script is configured, request the structured JSON export:
-        //   -postScript <script> <output_json> <schema_version>
         if let Some(script) = &self.script_path {
-            let output = self.export_path(input_path);
+            let output = self.export_path();
             args.push(OsString::from("-postScript"));
             args.push(script.as_os_str().to_os_string());
             args.push(output.as_os_str().to_os_string());
@@ -144,7 +262,7 @@ impl ToolAdapter for GhidraAdapter {
 
         ParseOutcome {
             parser_version: PARSER_VERSION,
-            value: None, // populated by the JSON post-script in T056
+            value: None,
             limitation,
             raw_stdout,
             raw_stderr,
@@ -154,21 +272,28 @@ impl ToolAdapter for GhidraAdapter {
     }
 }
 
-/// Derive a unique per-execution project directory next to the input.
-///
-/// Uses a deterministic id derived from the input path plus the process id and a
-/// nanosecond timestamp, so concurrent runs never share a project (avoiding
-/// Ghidra project-lock collisions).
-fn unique_project_location(input: &Path) -> PathBuf {
-    let mut base = input
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.push(format!("ctforge-ghidra-{}", std::process::id()));
-    base
+impl GhidraAdapter {
+    /// Read and validate the export JSON produced by a completed run.
+    ///
+    /// Returns `None` when no export exists; a malformed export is an error so
+    /// a broken script is reported rather than silently treated as no data.
+    pub fn read_export(&self) -> Result<Option<GhidraExport>, String> {
+        let path = self.export_path();
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        let export: GhidraExport = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("malformed Ghidra export at {}: {e}", path.display()))?;
+        export
+            .validate()
+            .map_err(|e| format!("invalid Ghidra export: {e}"))?;
+        Ok(Some(export))
+    }
 }
 
+/// Unique-enough project name; avoids Ghidra project-lock collisions.
 fn project_id(path: &Path) -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -187,12 +312,21 @@ fn project_id(path: &Path) -> String {
 mod tests {
     use super::*;
 
+    fn make_exec(path: &Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut p = std::fs::metadata(path).unwrap().permissions();
+            p.set_mode(0o755);
+            std::fs::set_permissions(path, p).unwrap();
+        }
+    }
+
     #[test]
     fn invocation_is_argument_vector_never_shell() {
         let adapter = GhidraAdapter::default();
-        let spec = adapter.plan(Path::new("/tmp/a b.bin"), Path::new("/tmp"));
+        let spec = adapter.plan(Path::new("/tmp/a b.bin"), Path::new("/tmp/run"));
         assert_ne!(spec.program, PathBuf::from("sh"));
-        // Args are individual OsStrings; the program is a path.
         assert!(spec.args.len() >= 5);
         assert_eq!(spec.label, "reverse.ghidra-headless");
         assert_eq!(spec.execution_class, ExecutionClass::Static);
@@ -203,70 +337,101 @@ mod tests {
         let adapter = GhidraAdapter::default();
         let a = adapter.plan(Path::new("/tmp/a.bin"), Path::new("/tmp"));
         let b = adapter.plan(Path::new("/tmp/a.bin"), Path::new("/tmp"));
-        // args: [project_location, project_name, -import, file, -overwrite]
-        let name_of =
-            |spec: &InvocationSpec| spec.args.get(1).unwrap().to_string_lossy().to_string();
-        assert_ne!(
-            name_of(&a),
-            name_of(&b),
-            "project name must differ per execution"
-        );
+        let name = |s: &InvocationSpec| s.args[1].to_string_lossy().to_string();
+        assert_ne!(name(&a), name(&b));
     }
 
     #[test]
     fn long_but_finite_timeout() {
-        let adapter = GhidraAdapter::default();
-        let spec = adapter.plan(Path::new("/tmp/a.bin"), Path::new("/tmp"));
+        let spec = GhidraAdapter::default().plan(Path::new("/tmp/a.bin"), Path::new("/tmp"));
         assert!(spec.timeout >= Duration::from_secs(60));
         assert!(spec.timeout <= Duration::from_secs(3600));
     }
 
     #[test]
-    fn resolve_missing_install_is_none() {
+    fn plan_has_no_filesystem_side_effect() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("should-not-exist");
+        let adapter = GhidraAdapter {
+            project_dir: Some(project.clone()),
+            ..Default::default()
+        };
+        let _ = adapter.plan(Path::new("/tmp/a.bin"), dir.path());
+        assert!(
+            !project.exists(),
+            "plan() must not create project directories"
+        );
+    }
+
+    #[test]
+    fn project_location_is_not_inside_input_directory() {
+        // The export/project directories come from the run dir, never from the
+        // immutable challenge input path.
+        let adapter = GhidraAdapter {
+            project_dir: Some(PathBuf::from("/runs/abc/ghidra")),
+            export_dir: Some(PathBuf::from("/runs/abc")),
+            ..Default::default()
+        };
+        assert_eq!(
+            adapter.project_location(),
+            PathBuf::from("/runs/abc/ghidra")
+        );
+        assert_eq!(
+            adapter.export_path(),
+            PathBuf::from("/runs/abc/ctforge_export.json")
+        );
+        let spec = adapter.plan(
+            Path::new("/ws/challenges/x/inputs/a"),
+            Path::new("/runs/abc"),
+        );
+        // The input path legitimately follows `-import`; only the project
+        // location and export path must live under the run directory.
+        let args: Vec<String> = spec
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        // The input path must appear exactly once, as the `-import` value; the
+        // project directory and any export must come from the run directory.
+        let import_idx = args.iter().position(|a| a == "-import").expect("-import");
+        assert_eq!(args[import_idx + 1], "/ws/challenges/x/inputs/a");
+        assert_eq!(
+            args.iter().filter(|a| a.contains("challenges/x")).count(),
+            1
+        );
+        assert!(args.iter().any(|a| a == "/runs/abc/ghidra"));
+    }
+
+    #[test]
+    fn resolve_missing_explicit_path_is_none() {
         let adapter = GhidraAdapter {
             analyze_headless: Some(PathBuf::from("/no/such/analyzeHeadless")),
             ..Default::default()
         };
-        assert_eq!(adapter.resolve_executable(), None);
+        assert!(adapter.resolve_install().is_none());
     }
 
     #[test]
-    fn resolve_explicit_path_when_present() {
+    fn explicit_pyghidra_path_is_detected_as_python_launcher() {
         let dir = tempfile::tempdir().unwrap();
-        let headless = dir.path().join("analyzeHeadless");
-        std::fs::write(&headless, "#!/bin/sh\n").unwrap();
-        make_exec(&headless);
+        let exe = dir.path().join("pyghidraRun");
+        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+        make_exec(&exe);
         let adapter = GhidraAdapter {
-            analyze_headless: Some(headless.clone()),
+            analyze_headless: Some(exe.clone()),
             ..Default::default()
         };
-        assert_eq!(adapter.resolve_executable(), Some(headless));
-    }
-
-    #[test]
-    fn timeout_failure_is_limitation() {
-        let mut outcome = ExecutionOutcome {
-            label: "reverse.ghidra-headless".into(),
-            exit_code: None,
-            #[cfg(unix)]
-            termination_signal: Some(9),
-            timed_out: false,
-            duration: Duration::from_secs(1),
-            stdout: b"log\n".to_vec(),
-            stderr: b"".to_vec(),
-            stdout_truncated: false,
-            stderr_truncated: false,
-        };
-        outcome.timed_out = true;
-        let out = GhidraAdapter::default().parse(&outcome);
-        assert!(out.limitation.as_deref().unwrap().contains("timed out"));
-        assert_eq!(out.raw_stdout, "log\n");
+        let install = adapter.resolve_install().unwrap();
+        assert_eq!(install.launcher, GhidraLauncher::PyGhidraRun);
+        assert!(install.python_scripts);
+        let spec = adapter.plan(Path::new("/tmp/a.bin"), dir.path());
+        assert_eq!(spec.args[0].to_string_lossy(), "--headless");
+        assert_eq!(spec.args[1].to_string_lossy(), "ghidra");
     }
 
     #[test]
     fn plan_without_script_has_no_postscript() {
-        let adapter = GhidraAdapter::default();
-        let spec = adapter.plan(Path::new("/tmp/a.bin"), Path::new("/tmp"));
+        let spec = GhidraAdapter::default().plan(Path::new("/tmp/a.bin"), Path::new("/tmp"));
         assert!(!spec.args.iter().any(|a| a == "-postScript"));
     }
 
@@ -274,7 +439,8 @@ mod tests {
     fn plan_with_script_requests_json_export() {
         let adapter = GhidraAdapter {
             script_path: Some(PathBuf::from("/opt/ctforge/ctforge_export.py")),
-            export_dir: Some(PathBuf::from("/tmp/run1")),
+            export_dir: Some(PathBuf::from("/runs/run1")),
+            project_dir: Some(PathBuf::from("/runs/run1/ghidra")),
             ..Default::default()
         };
         let spec = adapter.plan(Path::new("/tmp/a.bin"), Path::new("/tmp"));
@@ -288,32 +454,62 @@ mod tests {
             .position(|a| a == "-postScript")
             .expect("postScript");
         assert_eq!(args[idx + 1], "/opt/ctforge/ctforge_export.py");
-        assert_eq!(args[idx + 2], "/tmp/run1/ctforge_export.json");
+        assert_eq!(args[idx + 2], "/runs/run1/ctforge_export.json");
         assert_eq!(args[idx + 3], crate::domain::SCHEMA_VERSION.to_string());
-        // Still an argument vector, never a shell.
         assert_ne!(spec.program, PathBuf::from("sh"));
     }
 
     #[test]
-    fn export_path_uses_export_dir_when_set() {
+    fn timeout_failure_is_limitation() {
+        let mut outcome = ExecutionOutcome {
+            label: "reverse.ghidra-headless".into(),
+            exit_code: None,
+            #[cfg(unix)]
+            termination_signal: Some(9),
+            timed_out: true,
+            duration: Duration::from_secs(1),
+            stdout: b"log\n".to_vec(),
+            stderr: b"".to_vec(),
+            stdout_truncated: false,
+            stderr_truncated: false,
+        };
+        outcome.timed_out = true;
+        let out = GhidraAdapter::default().parse(&outcome);
+        assert!(out.limitation.as_deref().unwrap().contains("timed out"));
+        assert_eq!(out.raw_stdout, "log\n");
+    }
+
+    #[test]
+    fn missing_export_reads_as_none() {
+        let dir = tempfile::tempdir().unwrap();
         let adapter = GhidraAdapter {
-            export_dir: Some(PathBuf::from("/tmp/exports")),
+            export_dir: Some(dir.path().to_path_buf()),
             ..Default::default()
         };
-        assert_eq!(
-            adapter.export_path(Path::new("/tmp/a.bin")),
-            PathBuf::from("/tmp/exports/ctforge_export.json")
-        );
+        assert!(adapter.read_export().unwrap().is_none());
     }
 
-    #[cfg(unix)]
-    fn make_exec(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-        let mut p = std::fs::metadata(path).unwrap().permissions();
-        p.set_mode(0o755);
-        std::fs::set_permissions(path, p).unwrap();
+    #[test]
+    fn malformed_export_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ctforge_export.json"), b"{ nope").unwrap();
+        let adapter = GhidraAdapter {
+            export_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        assert!(adapter.read_export().is_err());
     }
 
-    #[cfg(not(unix))]
-    fn make_exec(_path: &Path) {}
+    #[test]
+    fn valid_export_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = include_str!("../../tests/fixtures/ghidra_export_v1.json");
+        std::fs::write(dir.path().join("ctforge_export.json"), fixture).unwrap();
+        let adapter = GhidraAdapter {
+            export_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        let export = adapter.read_export().unwrap().expect("export present");
+        assert_eq!(export.functions.len(), 2);
+    }
 }

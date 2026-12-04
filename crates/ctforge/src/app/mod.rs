@@ -67,11 +67,11 @@ pub fn run(cli: &Cli) -> Result<CommandOutput, AppError> {
         },
         Command::Run {
             challenge,
-            profile: _,
-            jobs: _,
+            profile,
+            jobs,
             dry_run: false,
             yes: _,
-        } => run_workflow(cli, challenge),
+        } => run_workflow(cli, challenge, profile.as_deref(), *jobs),
         Command::Findings { command } => match command {
             crate::cli::FindingsCommand::List {
                 challenge: _,
@@ -402,14 +402,9 @@ fn plan(cli: &Cli, challenge: &str, profile: Option<&str>) -> Result<CommandOutp
                 "challenge has no artifacts to analyze".into(),
             ))
         })?;
-    let profile_name = profile.unwrap_or(crate::workflow::profiles::ELF_TRIAGE_ID);
-    let workflow = crate::workflow::profiles::resolve_profile(profile_name).ok_or_else(|| {
-        AppError::Storage(StorageError::InvalidPath(format!(
-            "unknown profile: {profile_name}"
-        )))
-    })?;
+    let spec = crate::workflow::profiles::resolve(profile)?;
     let artifact_path = ws.root().join(&revision.relative_path);
-    let plan = crate::workflow::planner::build_plan(&workflow, &artifact_path)
+    let plan = crate::workflow::planner::build_plan(&spec.workflow, &artifact_path, ws.root())
         .map_err(|e| AppError::Storage(StorageError::InvalidPath(e.to_string())))?;
 
     if cli.json {
@@ -612,7 +607,12 @@ fn render_facts(cli: &Cli, label: &str, facts: FileFacts) -> Result<CommandOutpu
 }
 
 /// Execute a workflow profile for a challenge.
-fn run_workflow(cli: &Cli, challenge: &str) -> Result<CommandOutput, AppError> {
+fn run_workflow(
+    cli: &Cli,
+    challenge: &str,
+    profile: Option<&str>,
+    jobs: Option<usize>,
+) -> Result<CommandOutput, AppError> {
     let ws = open_workspace(cli)?;
     let idx = resolve_challenge(&ws, challenge)?;
     let Some(c) = idx.challenge else {
@@ -628,13 +628,29 @@ fn run_workflow(cli: &Cli, challenge: &str) -> Result<CommandOutput, AppError> {
         .build()
         .map_err(|e| AppError::Storage(StorageError::InvalidPath(format!("runtime: {e}"))))?;
 
-    let outcome = rt.block_on(crate::run::run_static_workflow(&ws, c.challenge_id))?;
+    // `--jobs` can lower concurrency but never raises it above the profile's
+    // safe ceiling (deep profiles run one Ghidra at a time).
+    if let Some(jobs) = jobs
+        && jobs == 0
+    {
+        return Err(AppError::Storage(StorageError::InvalidPath(
+            "--jobs must be at least 1".into(),
+        )));
+    }
+    let outcome = rt.block_on(crate::run::run_static_workflow(
+        &ws,
+        c.challenge_id,
+        profile,
+        jobs,
+    ))?;
 
     if cli.json {
         let payload = serde_json::json!({
             "ok": outcome.summary.status == "completed",
             "run_id": outcome.run_id.to_string(),
+            "profile": outcome.summary.workflow_id,
             "status": outcome.summary.status,
+            "native_analysis": outcome.summary.native_analysis,
             "findings": outcome.findings,
             "tasks": outcome.summary.tasks,
         });
@@ -647,6 +663,10 @@ fn run_workflow(cli: &Cli, challenge: &str) -> Result<CommandOutput, AppError> {
             "Run {}: {} ({})\n",
             outcome.run_id, outcome.summary.workflow_id, outcome.summary.status
         );
+        text.push_str(&format!(
+            "Native ELF analysis: {}\n",
+            outcome.summary.native_analysis
+        ));
         for t in &outcome.summary.tasks {
             text.push_str(&format!("  {} [{}]: {}\n", t.key, t.adapter_id, t.status));
         }

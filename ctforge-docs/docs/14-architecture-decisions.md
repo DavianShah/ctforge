@@ -137,3 +137,110 @@ This file records baseline decisions. New decisions should be appended with date
 - Migration/compatibility impact:
 - Supersedes: (optional)
 ```
+
+## ADR-014 — Native ELF fact extraction
+
+- Date: 2026-12-04
+- Status: Accepted
+- Context: v0.2.0 must report protections, imports, PLT/GOT and structure without
+  requiring external tools, and must work on a bare host. `checksec`/`readelf`
+  output formats vary between implementations and versions, and checksec's text
+  mode misattributed columns (observed: `RELRO=\x1b[m \x1b[32mcanary`).
+- Decision: Parse ELF natively in `analysis::elf` — a bounded, bounds-checked,
+  dependency-free reader for ELF32/ELF64 in both byte orders. It reads only the
+  fixed header, program headers, section headers, `.dynamic`, `.dynsym` and
+  relocations, with hard caps (`MAX_ELF_BYTES` 256 MiB, bounded phnum/shnum/
+  symbol/relocation counts) and typed `AnalysisError`. External tools remain
+  corroboration; native facts take precedence for these fields.
+- Alternatives considered:
+  - Depend on `object`/`goblin` — rejected for v0.2.0: the needed field set is
+    fixed and small, and a new dependency must be justified (09-development-rules
+    §10). Revisit only if ELF scope grows substantially.
+  - Parse only `readelf` output — rejected: version-dependent, needs the tool
+    installed, and text parsing is exactly the fragility the docs forbid.
+- Consequences: Scope is deliberately finite (no disassembly). Unknown machines
+  and ELF class/endian values are typed errors, not guesses. Every future fact
+  must be added to the parser with a fixture.
+- Security impact: The parser processes untrusted binaries in-process. All reads
+  go through a single bounds-checked `Reader`; tests cover every truncation
+  point, lying counts, and invalid class/endian. No `unsafe`, no panics.
+- Migration/compatibility impact: None; additive module, no schema change.
+- Supersedes: none.
+
+## ADR-015 — Deterministic built-in rules, evidence-backed
+
+- Date: 2026-12-04
+- Status: Accepted
+- Context: Findings were placeholder `"<task> output"` observations with no rule,
+  no rationale, and no typed evidence. v0.2.0 needs real PWN/RE findings that do
+  not overstate.
+- Decision: A typed rule layer (`rules.rs`) consumes a `FactBundle` (native ELF
+  facts, tool text, Ghidra export) and emits `RuleOutcome`s with a stable
+  `rule_id`, severity, confidence and typed `EvidenceDraft`s. Rules are Rust
+  functions plus static tables — no rule-pack format, no eval, no dynamic code.
+  Ordering is deterministic (rule id, then title). Confidence is a documented
+  vocabulary: `High` = structural fact read from the binary, `Medium` = external
+  tool / literal string match, `Low` = weak heuristic.
+- Alternatives considered:
+  - Versioned JSON rule packs (T101) — deferred; a pack format implies a
+    validator, versioning and a loader whose security surface is not justified
+    yet. The typed layer can materialise into packs later.
+  - Emitting findings per tool output — rejected; it produced no intelligence
+    (see ADR-008).
+- Consequences: Adding a rule is a code change with tests. Rule text must state
+  what was observed and what would still be required before calling something
+  exploitable; several rules' summaries explicitly say "not proof".
+- Security impact: No untrusted rule input; excerpts are capped at
+  `MAX_EXCERPT_CHARS`; evidence always names its source and detection quality.
+- Migration/compatibility impact: `findings.json` keeps schema v1; `rule_id` was
+  already optional and now populated. Existing workspaces remain readable.
+- Supersedes: none.
+
+## ADR-016 — Single adapter registry; profiles are honoured
+
+- Date: 2026-12-04
+- Status: Accepted
+- Context: Three defects found in audit: (a) `workflow/planner.rs` kept a second
+  adapter→argv table that had already drifted from the real adapters (checksec
+  `--file <path>` vs the real `--file=<path>`), so dry-run lied; (b)
+  `app::run` discarded `--profile`, so a user selecting pwn silently got ELF
+  triage; (c) adapter construction was a hardcoded match in `run.rs`.
+- Decision: One registry (`adapters::registry::adapter_for`) constructs every
+  adapter from an `AdapterContext` (run dir, Ghidra script). Dry-run calls the
+  adapter's own `plan()`. `profiles::resolve` is the only profile name resolver
+  and returns a `ProfileSpec` (workflow + concurrency) threaded from `app` into
+  `run`.
+- Alternatives considered: Keep the planner table and add a test — rejected; the
+  drift class would recur with every adapter.
+- Consequences: Dry-run and execution cannot disagree. Unknown profiles are a
+  typed error listing known ids. `--jobs` validates non-zero.
+- Security impact: None negative; the single spawn point is unchanged.
+- Migration/compatibility impact: `build_plan` and `run_static_workflow` gained a
+  profile/cwd parameter (internal API). No persisted-format change.
+- Supersedes: the argv-table portion of T044.
+
+## ADR-017 — Ghidra launcher strategy and run-directory products
+
+- Date: 2026-12-04
+- Status: Accepted
+- Context: Real-Ghidra validation in this session showed stock `analyzeHeadless`
+  on Ghidra 12.1.2 has no Jython, so a `.py` post-script fails with "Ghidra was
+  not started with PyGhidra". `support/pyghidraRun --headless` works and produced
+  a schema-valid export. The adapter also wrote project directories next to the
+  *input* (inside immutable `challenges/<id>/inputs/`) and created them during
+  `plan()`, breaking dry-run purity.
+- Decision: The adapter discovers both launchers and prefers `pyghidraRun` when a
+  Python post-script is configured. `plan()` is side-effect free; project and
+  export directories come from the run directory and are created by the executor.
+  `read_export` parses and validates the output against the Rust schema.
+- Alternatives considered: Require Jython (Ghidra ≤11) — rejected; would exclude
+  current Ghidra. Bundle a Jython — rejected (no redistribution, ADR-011).
+- Consequences: Ghidra remains optional; a missing launcher or missing `pyghidra`
+  module degrades to `skipped_tool_missing`. Version support is documented as
+  "11.4.2 (Jython) and 12.1.2 (PyGhidra)" — both validated in this environment.
+- Security impact: Launcher is resolved by explicit path or `$GHIDRA_HOME`
+  only; argv is built as separate elements; no shell; child env stays empty
+  except what the caller supplies.
+- Migration/compatibility impact: `GhidraAdapter` gained fields; `export_path`
+  and `project_location` no longer take the input path. Export schema unchanged.
+- Supersedes: parts of T055 (invocation shape).

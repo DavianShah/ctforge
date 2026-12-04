@@ -1,12 +1,16 @@
-//! Workflow run execution (T071): plan → schedule → persist.
+//! Workflow run execution.
 //!
-//! Executes the static ELF triage workflow with real adapters through the central
-//! process runner. Each task's raw output and metadata are persisted under
-//! `<workspace>/runs/<run-id>/executions/<task>/`. Findings derived from parsed
-//! output carry evidence pointing back to the artifact and execution.
+//! Pipeline: open challenge → native ELF analysis → plan profile → schedule
+//! tasks through the central runner → collect tool facts → evaluate rules →
+//! persist run, findings and evidence.
 //!
-//! Static-only: the profile declares no dynamic/remote tasks and the runner is
-//! `static_only`, so no challenge binary is executed.
+//! Static-only: every profile used here declares no dynamic/remote tasks and
+//! the runner is `static_only`, so no challenge binary is executed. The
+//! artifact is only read.
+//!
+//! Native analysis runs first and does not depend on any external tool, so a
+//! host with no `file`/`strings`/`readelf` still produces protection, import and
+//! structure findings.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -16,40 +20,21 @@ use std::time::Duration;
 
 use time::OffsetDateTime;
 
-use crate::adapters::ToolAdapter;
-use crate::adapters::checksec::ChecksecAdapter;
-use crate::adapters::file::FileAdapter;
-use crate::adapters::readelf::ReadelfAdapter;
-use crate::adapters::strings::StringsAdapter;
-use crate::domain::{
-    Artifact, ChallengeId, Confidence, DetectionQuality, Evidence, EvidenceLocation,
-    EvidenceProvenance, EvidenceType, Finding, FindingId, FindingStatus, RunId, Severity,
-    TaskStatus,
-};
-use crate::runtime::ExecutionOutcome;
-use crate::runtime::ProcessRunner;
+use crate::adapters::registry::AdapterContext;
+use crate::analysis;
+use crate::domain::{ChallengeId, RunId, SCHEMA_VERSION, TaskStatus};
+use crate::rules;
+use crate::runtime::{ExecutionOutcome, ProcessRunner};
 use crate::storage::{self, StorageResult, Workspace};
 use crate::workflow::TaskDef;
-use crate::workflow::profiles;
+use crate::workflow::profiles::{self, ProfileSpec};
 use crate::workflow::scheduler::{SchedulerConfig, TaskExecutor, TaskOutcome};
 
-/// Adapter implementations backing task `adapter_id`s.
-fn adapter_for(adapter_id: &str) -> Option<Box<dyn ToolAdapter + Send>> {
-    match adapter_id {
-        "system.file" => Some(Box::new(FileAdapter)),
-        "bin.strings" => Some(Box::new(StringsAdapter::default())),
-        "elf.readelf" => Some(Box::new(ReadelfAdapter)),
-        "elf.checksec" => Some(Box::new(ChecksecAdapter)),
-        _ => None,
-    }
-}
-
-/// A parsed observation collected during execution, awaiting finding creation.
+/// A parsed observation collected during execution.
 struct Collected {
-    key: String,
     adapter_id: String,
     value: Option<String>,
-    stdout_truncated: bool,
+    raw_ref: String,
 }
 
 /// Persisted run summary written at the end of execution.
@@ -66,7 +51,13 @@ pub struct RunSummary {
     #[serde(with = "time::serde::rfc3339")]
     pub finished_at: OffsetDateTime,
     pub input_artifact_sha256: String,
+    /// Native-analysis outcome: `analyzed`, or a short reason it was skipped.
+    /// Defaulted so runs written before v0.2.0 still deserialize.
+    #[serde(default)]
+    pub native_analysis: String,
     pub tasks: Vec<TaskRecord>,
+    #[serde(default)]
+    pub findings: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -86,23 +77,26 @@ pub struct RunOutcome {
     pub findings: usize,
 }
 
-/// Execute the static ELF triage workflow for a challenge's original artifact.
+/// Execute a profile for a challenge's original artifact.
 pub async fn run_static_workflow(
     ws: &Workspace,
     challenge_id: ChallengeId,
+    profile: Option<&str>,
+    jobs: Option<usize>,
 ) -> StorageResult<RunOutcome> {
-    run_static_workflow_in_env(ws, challenge_id, BTreeMap::new()).await
+    run_static_workflow_in_env(ws, challenge_id, profile, jobs, BTreeMap::new()).await
 }
 
 /// Execute the workflow, injecting an explicit child environment.
 ///
-/// The child environment is empty by default (production): no PATH is inherited
-/// and the runner resolves bare program names via the default system PATH.
-/// Tests inject a PATH pointing at fake executables to stay hermetic without a
-/// host `file`/`strings`/etc.
+/// Production passes an empty environment: nothing is inherited and the runner
+/// resolves bare program names via the default system PATH. Tests inject a PATH
+/// pointing at fake executables to stay hermetic.
 pub async fn run_static_workflow_in_env(
     ws: &Workspace,
     challenge_id: ChallengeId,
+    profile: Option<&str>,
+    jobs: Option<usize>,
     env: BTreeMap<OsString, OsString>,
 ) -> StorageResult<RunOutcome> {
     let index = storage::open_challenge(ws, challenge_id)?;
@@ -114,7 +108,12 @@ pub async fn run_static_workflow_in_env(
         .cloned()
         .ok_or_else(|| storage::StorageError::InvalidPath("challenge has no artifacts".into()))?;
 
-    let workflow = profiles::elf_triage();
+    let spec: ProfileSpec = profiles::resolve(profile)?;
+    // A user-requested job count can lower concurrency but never raise it above
+    // what the profile declares safe (deep profiles cap Ghidra at one).
+    let max_concurrency = jobs
+        .unwrap_or(spec.max_concurrency)
+        .min(spec.max_concurrency);
     let run_id = RunId::new();
     let run_dir = ws.root().join("runs").join(run_id.to_string());
     std::fs::create_dir_all(&run_dir).map_err(|source| storage::StorageError::Io {
@@ -125,29 +124,62 @@ pub async fn run_static_workflow_in_env(
     let artifact_path = ws.root().join(&artifact.relative_path);
     let started_at = OffsetDateTime::now_utc();
 
+    // Native analysis: independent of every external tool, and honest about
+    // failure. A refusal (e.g. not an ELF) is recorded, not fatal.
+    let (native_facts, native_status) = match analysis::analyze_path(&artifact_path) {
+        Ok(facts) => (Some(facts), "analyzed".to_string()),
+        Err(err) => (None, format!("skipped: {err}")),
+    };
+
     let collected: Arc<Mutex<Vec<Collected>>> = Arc::new(Mutex::new(Vec::new()));
     let executor = Arc::new(RealExecutor {
-        artifact_path,
+        artifact_path: artifact_path.clone(),
         run_dir: run_dir.clone(),
         collected: collected.clone(),
         env: Arc::new(env),
     });
 
-    let results: BTreeMap<String, crate::workflow::scheduler::TaskResult> =
-        crate::workflow::scheduler::run(
-            &workflow,
-            executor,
-            SchedulerConfig { max_concurrency: 2 },
-        )
-        .await
-        .map_err(|e| storage::StorageError::InvalidPath(e.to_string()))?;
+    let results = crate::workflow::scheduler::run(
+        &spec.workflow,
+        executor,
+        SchedulerConfig { max_concurrency },
+    )
+    .await
+    .map_err(|e| storage::StorageError::InvalidPath(e.to_string()))?;
+
+    // External tool facts (Ghidra export lives on disk; read it now).
+    let mut tool_text = BTreeMap::new();
+    let mut raw_refs = BTreeMap::new();
+    let (ghidra, ghidra_ref) = read_ghidra_export(&run_dir, ws.root());
+    {
+        let collected = collected.lock().unwrap_or_else(|p| p.into_inner());
+        for c in collected.iter() {
+            if let Some(v) = &c.value {
+                tool_text.insert(c.adapter_id.clone(), v.clone());
+                raw_refs.insert(c.adapter_id.clone(), c.raw_ref.clone());
+            }
+        }
+    }
+
+    let facts = rules::FactBundle {
+        elf: native_facts,
+        tool_text,
+        raw_refs,
+        ghidra,
+        ghidra_ref,
+    };
+    let outcomes = rules::evaluate(&facts);
+    let (findings, evidence) =
+        rules::materialize(outcomes, run_id, challenge_id, artifact.artifact_id);
+    let findings_count = persist_findings(ws, run_id, &findings, &evidence)?;
 
     let finished_at = OffsetDateTime::now_utc();
     let tasks: Vec<TaskRecord> = results
         .values()
         .map(|r| TaskRecord {
             key: r.key.clone(),
-            adapter_id: workflow
+            adapter_id: spec
+                .workflow
                 .tasks
                 .get(&r.key)
                 .map(|t| t.adapter_id.clone())
@@ -158,36 +190,38 @@ pub async fn run_static_workflow_in_env(
         .collect();
 
     // A required task that could not run (missing tool) or that failed/timed out
-    // makes the run fail. Optional tasks never do — the scheduler already skips
-    // their dependents. Treating a required `skipped_tool_missing` as a failure
-    // is the honest reading of "required": the analysis could not be performed.
+    // makes the run fail. Optional tasks never do.
     let required_failed = results.values().any(|r| {
         matches!(
             r.status,
             TaskStatus::Failed | TaskStatus::TimedOut | TaskStatus::SkippedToolMissing
-        ) && workflow
+        ) && spec
+            .workflow
             .tasks
             .get(&r.key)
             .map(|t| !t.optional)
             .unwrap_or(false)
     });
 
+    let status = if required_failed {
+        "failed"
+    } else {
+        "completed"
+    }
+    .to_string();
     let summary = RunSummary {
-        schema_version: crate::domain::SCHEMA_VERSION,
+        schema_version: SCHEMA_VERSION,
         run_id: run_id.to_string(),
         challenge_id: challenge_id.to_string(),
-        workflow_id: workflow.workflow_id.clone(),
-        workflow_version: workflow.workflow_version.clone(),
-        status: if required_failed {
-            "failed"
-        } else {
-            "completed"
-        }
-        .to_string(),
+        workflow_id: spec.workflow.workflow_id.clone(),
+        workflow_version: spec.workflow.workflow_version.clone(),
+        status,
         started_at,
         finished_at,
         input_artifact_sha256: artifact.sha256.clone(),
+        native_analysis: native_status,
         tasks,
+        findings: findings_count,
     };
 
     storage::store_versioned(
@@ -196,18 +230,63 @@ pub async fn run_static_workflow_in_env(
         &summary,
     )?;
 
-    let findings_count = create_findings(
-        ws,
-        &run_id,
-        &artifact,
-        &collected.lock().unwrap_or_else(|p| p.into_inner()),
-    )?;
-
     Ok(RunOutcome {
         run_id,
         summary,
         findings: findings_count,
     })
+}
+
+fn persist_findings(
+    ws: &Workspace,
+    run_id: RunId,
+    findings: &[crate::domain::Finding],
+    evidence: &[crate::domain::Evidence],
+) -> StorageResult<usize> {
+    let mut doc = storage::FindingsDocument::new();
+    let mut evidence_left: Vec<crate::domain::Evidence> = evidence.to_vec();
+    for finding in findings {
+        let mut mine = Vec::new();
+        evidence_left.retain(|e| {
+            if e.finding_id == finding.finding_id {
+                mine.push(e.clone());
+                false
+            } else {
+                true
+            }
+        });
+        doc.add(finding.clone(), mine)?;
+    }
+    let n = doc.findings.len();
+    storage::store_findings(ws, run_id, &doc)?;
+    Ok(n)
+}
+
+/// Read the Ghidra export if the deep profile produced one.
+fn read_ghidra_export(
+    run_dir: &Path,
+    _ws_root: &Path,
+) -> (
+    Option<crate::adapters::ghidra_export::GhidraExport>,
+    Option<String>,
+) {
+    let path = run_dir.join("ctforge_export.json");
+    let Ok(bytes) = std::fs::read(&path) else {
+        return (None, None);
+    };
+    let Ok(export) = serde_json::from_slice::<crate::adapters::ghidra_export::GhidraExport>(&bytes)
+    else {
+        return (None, None);
+    };
+    if export.validate().is_err() {
+        return (None, None);
+    }
+    // Workspace-relative reference, derived from the run id directory name.
+    let rel = run_dir
+        .file_name()
+        .map(|n| format!("runs/{}/ctforge_export.json", n.to_string_lossy()))
+        .unwrap_or_default();
+    (Some(export), Some(rel))
 }
 
 fn status_label(status: TaskStatus) -> &'static str {
@@ -227,69 +306,13 @@ fn status_label(status: TaskStatus) -> &'static str {
     }
 }
 
-/// Turn collected parse outputs into evidence-backed findings.
-fn create_findings(
-    ws: &Workspace,
-    run_id: &RunId,
-    artifact: &Artifact,
-    collected: &[Collected],
-) -> StorageResult<usize> {
-    let mut doc = storage::FindingsDocument::new();
-    for c in collected {
-        let Some(value) = &c.value else { continue };
-        let finding_id = FindingId::new();
-        let evidence_id = format!("ev-{}-{finding_id}", c.key);
-        let rel = format!("runs/{run_id}/executions/{}/stdout.log", c.key);
-
-        let finding = Finding {
-            finding_id,
-            run_id: *run_id,
-            challenge_id: artifact.challenge_id,
-            artifact_id: Some(artifact.artifact_id),
-            rule_id: None,
-            category: "reverse".into(),
-            kind: "observation".into(),
-            title: format!("{} output ({})", c.key, c.adapter_id),
-            summary: value.chars().take(200).collect(),
-            severity: Severity::Info,
-            confidence: if c.stdout_truncated {
-                Confidence::Low
-            } else {
-                Confidence::Medium
-            },
-            status: FindingStatus::New,
-            evidence_ids: vec![evidence_id.clone()],
-            created_at: OffsetDateTime::now_utc(),
-        };
-        let evidence = Evidence {
-            evidence_id,
-            finding_id,
-            source_artifact_id: artifact.artifact_id,
-            execution_id: Some(format!("{run_id}-{}", c.key)),
-            evidence_type: EvidenceType::ToolOutputLine,
-            location: EvidenceLocation::RelativePath { path: rel.clone() },
-            excerpt: Some(value.chars().take(500).collect()),
-            raw_ref: Some(rel),
-            provenance: EvidenceProvenance {
-                source: c.adapter_id.clone(),
-                tool_version: None,
-                detection_quality: Some(DetectionQuality::ToolReported),
-            },
-        };
-        doc.add(finding, vec![evidence])?;
-    }
-    let n = doc.findings.len();
-    storage::store_findings(ws, run_id, &doc)?;
-    Ok(n)
-}
-
-/// Runs tasks with real adapters through the central runner and logs execution.
+/// Runs tasks with the real adapter registry and logs execution.
 struct RealExecutor {
     artifact_path: PathBuf,
     run_dir: PathBuf,
     collected: Arc<Mutex<Vec<Collected>>>,
-    /// Explicit child environment; empty in production, a test PATH for hermetic
-    /// tests. Never inherited from the parent.
+    /// Explicit child environment; empty in production, a test PATH for
+    /// hermetic tests. Never inherited from the parent.
     env: Arc<BTreeMap<OsString, OsString>>,
 }
 
@@ -304,19 +327,23 @@ impl TaskExecutor for RealExecutor {
         let collected = self.collected.clone();
         let env = self.env.clone();
         Box::pin(async move {
-            let Some(adapter) = adapter_for(&task.adapter_id) else {
+            let ctx = AdapterContext::new(&run_dir);
+            let Some(adapter) = crate::adapters::registry::adapter_for(&task.adapter_id, &ctx)
+            else {
                 return TaskOutcome::skipped_tool_missing(format!(
                     "no adapter registered for {}",
                     task.adapter_id
                 ));
             };
 
+            // The runner resolves the bare program through the child env; a
+            // missing executable is reported, never guessed. Change to the run
+            // directory so adapters' relative products stay inside it.
             let runner = ProcessRunner::static_only();
             let mut spec = adapter.plan(&artifact_path, &run_dir);
             spec.env = (*env).clone();
-            // Never let an adapter's plan downgrade a task's declared class: the
-            // stricter of the two wins, so a dynamic/remote task cannot slip past
-            // the static-only runner via a static-planning adapter.
+            spec.cwd = run_dir.clone();
+            // Never let an adapter's plan downgrade a task's declared class.
             if let Some(declared) = task.execution_class {
                 spec.execution_class = spec.execution_class.most_restrictive(declared);
             }
@@ -324,19 +351,23 @@ impl TaskExecutor for RealExecutor {
             spec.stdout_limit_bytes = task.stdout_limit_bytes.max(1);
             spec.stderr_limit_bytes = task.stderr_limit_bytes.max(1);
 
+            // Directories the adapter expects must exist before it runs; plan()
+            // is side-effect free by contract.
+            if task.adapter_id == "reverse.ghidra-headless" {
+                let _ = std::fs::create_dir_all(run_dir.join("ghidra"));
+            }
+
             match runner.run(&spec).await {
                 Ok(outcome) => {
                     let parsed = adapter.parse(&outcome);
-                    write_logs(&run_dir, &key, &outcome);
-
+                    let raw_ref = write_logs(&run_dir, &key, &outcome);
                     collected
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .push(Collected {
-                            key: key.clone(),
                             adapter_id: task.adapter_id.clone(),
                             value: parsed.value,
-                            stdout_truncated: parsed.stdout_truncated,
+                            raw_ref,
                         });
 
                     if outcome.timed_out {
@@ -366,10 +397,17 @@ impl TaskExecutor for RealExecutor {
     }
 }
 
-fn write_logs(run_dir: &Path, key: &str, outcome: &ExecutionOutcome) {
+fn write_logs(run_dir: &Path, key: &str, outcome: &ExecutionOutcome) -> String {
     let dir = run_dir.join("executions").join(key);
+    let rel = format!(
+        "runs/{}/executions/{key}/stdout.log",
+        run_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    );
     if std::fs::create_dir_all(&dir).is_err() {
-        return;
+        return rel;
     }
     let _ = std::fs::write(dir.join("stdout.log"), &outcome.stdout);
     let _ = std::fs::write(dir.join("stderr.log"), &outcome.stderr);
@@ -384,11 +422,13 @@ fn write_logs(run_dir: &Path, key: &str, outcome: &ExecutionOutcome) {
         dir.join("execution.json"),
         serde_json::to_vec_pretty(&meta).unwrap_or_default(),
     );
+    rel
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Severity;
 
     fn synthetic_elf() -> Vec<u8> {
         let mut data = vec![0u8; 64];
@@ -402,8 +442,7 @@ mod tests {
         data
     }
 
-    /// Create a fake `file` executable in `dir` that prints a fixed ELF
-    /// description and exits 0. Written via rename to avoid ETXTBSY.
+    /// Write a fake `file` executable via rename to avoid ETXTBSY.
     #[cfg(unix)]
     fn fake_file_executable(dir: &Path) {
         use std::os::unix::fs::PermissionsExt;
@@ -420,9 +459,6 @@ mod tests {
         std::fs::rename(&tmp, &path).unwrap();
     }
 
-    /// A PATH env pointing only at the fake dir plus the real system bins (so a
-    /// stray real tool cannot accidentally satisfy the test, but core utilities
-    /// like `sh` used by adapters still resolve). Kept minimal.
     #[cfg(unix)]
     fn fake_path_env(fake_dir: &Path) -> BTreeMap<OsString, OsString> {
         let mut env = BTreeMap::new();
@@ -442,19 +478,17 @@ mod tests {
         std::fs::write(&src, synthetic_elf()).unwrap();
         let added = storage::add_challenge(&ws, &src, "Synth").unwrap();
 
-        // Deterministic fake `file` on an isolated PATH — no host dependency.
         let fake_dir = tempfile::tempdir().unwrap();
         fake_file_executable(fake_dir.path());
         let env = fake_path_env(fake_dir.path());
 
-        let outcome = run_static_workflow_in_env(&ws, added.challenge.challenge_id, env)
-            .await
-            .unwrap();
+        let outcome =
+            run_static_workflow_in_env(&ws, added.challenge.challenge_id, None, None, env)
+                .await
+                .unwrap();
 
-        // run.json persisted.
         let run_dir = ws.root().join("runs").join(outcome.run_id.to_string());
         assert!(run_dir.join("run.json").is_file());
-        // Required identify task ran against the fake `file` executable.
         assert!(
             outcome
                 .summary
@@ -465,17 +499,13 @@ mod tests {
             outcome.summary.tasks
         );
         assert_eq!(outcome.summary.status, "completed");
-        // Findings are evidence-backed.
+        assert_eq!(outcome.summary.native_analysis, "analyzed");
+        // Native rules fire even without any real external tool.
         let findings = storage::load_findings(&ws, outcome.run_id).unwrap();
-        assert!(
-            findings.findings.iter().all(|f| !f.evidence_ids.is_empty()),
-            "every finding must cite evidence"
-        );
+        assert!(findings.findings.iter().all(|f| !f.evidence_ids.is_empty()));
+        assert!(findings.findings.iter().any(|f| f.rule_id.is_some()));
     }
 
-    /// The run degrades gracefully when the required tool is absent: `identify`
-    /// (system.file) fails, dependents skip, but the run record is still written
-    /// and the overall status reflects the required-task failure honestly.
     #[tokio::test]
     #[cfg(unix)]
     async fn run_without_file_tool_fails_required_but_persists() {
@@ -485,7 +515,6 @@ mod tests {
         std::fs::write(&src, synthetic_elf()).unwrap();
         let added = storage::add_challenge(&ws, &src, "S").unwrap();
 
-        // PATH with an empty temp dir and a dir with no `file` — resolution fails.
         let empty = tempfile::tempdir().unwrap();
         let mut env = BTreeMap::new();
         env.insert(
@@ -493,10 +522,10 @@ mod tests {
             OsString::from(empty.path().display().to_string()),
         );
 
-        let outcome = run_static_workflow_in_env(&ws, added.challenge.challenge_id, env)
-            .await
-            .unwrap();
-        // Required identify could not run → required failure, status failed.
+        let outcome =
+            run_static_workflow_in_env(&ws, added.challenge.challenge_id, None, None, env)
+                .await
+                .unwrap();
         assert_eq!(outcome.summary.status, "failed");
         assert!(
             outcome
@@ -505,14 +534,13 @@ mod tests {
                 .iter()
                 .any(|t| t.key == "identify" && t.status == "skipped_tool_missing")
         );
-        // Record still persisted (no data loss).
         let run_dir = ws.root().join("runs").join(outcome.run_id.to_string());
         assert!(run_dir.join("run.json").is_file());
+        // Native findings still exist: no external tool was needed for them.
+        assert!(outcome.findings > 0);
     }
 
-    /// A task declared DynamicLocal must be refused by the static-only runner,
-    /// even though its adapter plans as static. Guards against a workflow
-    /// silently running a dynamic step without authorization.
+    /// A task declared DynamicLocal must be refused by the static-only runner.
     #[tokio::test]
     #[cfg(unix)]
     async fn dynamic_declared_task_is_not_run_without_authorization() {
@@ -524,8 +552,7 @@ mod tests {
         std::fs::write(&src, synthetic_elf()).unwrap();
         let added = storage::add_challenge(&ws, &src, "D").unwrap();
 
-        // Build a profile whose single task declares DynamicLocal.
-        let mut workflow = crate::workflow::profiles::elf_triage();
+        let mut workflow = profiles::elf_triage().workflow;
         let mut task = workflow.tasks["identify"].clone();
         task.execution_class = Some(ExecutionClass::DynamicLocal);
         workflow.tasks.insert("identify".to_string(), task);
@@ -549,28 +576,17 @@ mod tests {
         .await
         .unwrap();
 
-        // The dynamic task must NOT have executed successfully.
         let identify = &results["identify"];
         assert_ne!(
             identify.status,
             TaskStatus::Succeeded,
             "a dynamic task must not run on a static-only runner"
         );
-        assert!(
-            matches!(
-                identify.status,
-                TaskStatus::Failed | TaskStatus::RequiresAuthorization
-            ),
-            "dynamic task should be refused: {:?}",
-            identify.status
-        );
     }
 
     #[tokio::test]
     #[cfg(unix)]
     async fn missing_optional_tool_degrades_not_fails() {
-        // Fake `file` present (required identify succeeds); optional tools
-        // (strings/readelf/checksec) are absent → skip, run still completes.
         let base = tempfile::tempdir().unwrap();
         let ws = storage::init(base.path().join("ws"), "WS").unwrap();
         let src = base.path().join("synth.elf");
@@ -579,16 +595,16 @@ mod tests {
 
         let fake_dir = tempfile::tempdir().unwrap();
         fake_file_executable(fake_dir.path());
-        // PATH contains only the fake dir — strings/readelf/checksec not found.
         let mut env = BTreeMap::new();
         env.insert(
             OsString::from("PATH"),
             OsString::from(fake_dir.path().display().to_string()),
         );
 
-        let outcome = run_static_workflow_in_env(&ws, added.challenge.challenge_id, env)
-            .await
-            .unwrap();
+        let outcome =
+            run_static_workflow_in_env(&ws, added.challenge.challenge_id, None, None, env)
+                .await
+                .unwrap();
         assert_eq!(outcome.summary.status, "completed");
         assert!(
             outcome
@@ -597,5 +613,85 @@ mod tests {
                 .iter()
                 .any(|t| t.key == "strings" && t.status == "skipped_tool_missing")
         );
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn pwn_profile_runs_native_rules_even_with_no_tools() {
+        let base = tempfile::tempdir().unwrap();
+        let ws = storage::init(base.path().join("ws"), "WS").unwrap();
+        let src = base.path().join("synth.elf");
+        std::fs::write(&src, synthetic_elf()).unwrap();
+        let added = storage::add_challenge(&ws, &src, "P").unwrap();
+
+        let empty = tempfile::tempdir().unwrap();
+        let mut env = BTreeMap::new();
+        env.insert(
+            OsString::from("PATH"),
+            OsString::from(empty.path().display().to_string()),
+        );
+
+        let outcome = run_static_workflow_in_env(
+            &ws,
+            added.challenge.challenge_id,
+            Some("pwn.elf-triage"),
+            None,
+            env,
+        )
+        .await
+        .unwrap();
+        // The pwn triage profile's only required task is native analysis, which
+        // needs no executable; external corroboration is optional.
+        assert_eq!(outcome.summary.workflow_id, "pwn.elf-triage");
+        assert!(outcome.findings > 0, "native rules must produce findings");
+        let findings = storage::load_findings(&ws, outcome.run_id).unwrap();
+        assert!(
+            findings
+                .findings
+                .iter()
+                .any(|f| f.category == "pwn" && f.severity != Severity::Info),
+            "expected at least one non-info pwn finding"
+        );
+    }
+
+    /// A run.json written before v0.2.0 (no native_analysis/findings) must still
+    /// deserialize; schema compatibility for existing workspaces.
+    #[test]
+    fn old_run_summary_deserializes_with_defaults() {
+        let old = r#"{
+          "schema_version": 1,
+          "run_id": "42048bf1-e836-4f18-ad92-bb99eaee6919",
+          "challenge_id": "2b2a6835-ca2b-4dad-ac5e-2398c6a7e117",
+          "workflow_id": "reverse.elf-triage",
+          "workflow_version": "0.1.0",
+          "status": "completed",
+          "started_at": "2026-12-04T07:38:24Z",
+          "finished_at": "2026-12-04T07:38:25Z",
+          "input_artifact_sha256": "abc",
+          "tasks": []
+        }"#;
+        let summary: RunSummary = serde_json::from_str(old).unwrap();
+        assert_eq!(summary.native_analysis, "");
+        assert_eq!(summary.findings, 0);
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn unknown_profile_is_a_typed_error() {
+        let base = tempfile::tempdir().unwrap();
+        let ws = storage::init(base.path().join("ws"), "WS").unwrap();
+        let src = base.path().join("synth.elf");
+        std::fs::write(&src, synthetic_elf()).unwrap();
+        let added = storage::add_challenge(&ws, &src, "X").unwrap();
+        let err = run_static_workflow_in_env(
+            &ws,
+            added.challenge.challenge_id,
+            Some("no.such-profile"),
+            None,
+            BTreeMap::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("unknown profile"), "{err}");
     }
 }

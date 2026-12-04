@@ -129,13 +129,17 @@ fn repl_invalid_and_unavailable_are_clear_errors() {
                 .contains("unrecognized")
     );
 
-    // unavailable module refused, state unchanged
-    let e = err_text(handle_line(&mut s, "use pwn"));
+    // A still-planned module is refused and state is unchanged.
+    let e = err_text(handle_line(&mut s, "use forensics"));
     assert!(
         e.contains("planned") || e.contains("not yet available"),
         "{e}"
     );
     assert_eq!(s.module, None);
+
+    // pwn is now implemented, so it is enterable.
+    out_text(handle_line(&mut s, "use pwn"));
+    assert_eq!(s.module, Some("pwn"));
 }
 
 #[test]

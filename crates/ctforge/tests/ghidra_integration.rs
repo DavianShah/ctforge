@@ -87,10 +87,14 @@ fn ghidra_endtoend_produces_schema_valid_export() {
     let export_dir = tempfile::tempdir().unwrap();
     let adapter = GhidraAdapter {
         analyze_headless: Some(headless),
+        launcher: None,
         script_path: Some(script),
+        project_dir: Some(export_dir.path().join("ghidra")),
         export_dir: Some(export_dir.path().to_path_buf()),
     };
-    let mut spec = adapter.plan(std::path::Path::new(&elf), std::path::Path::new("/tmp"));
+    let mut spec = adapter.plan(std::path::Path::new(&elf), export_dir.path());
+    // The executor normally creates these; this test drives the runner directly.
+    std::fs::create_dir_all(export_dir.path().join("ghidra")).unwrap();
     spec.timeout = std::time::Duration::from_secs(600);
     // Provide the JDK/PATH Ghidra needs (the child env is otherwise empty).
     if let Ok(java) = std::env::var("JAVA_HOME") {
@@ -112,7 +116,7 @@ fn ghidra_endtoend_produces_schema_valid_export() {
         .expect("runner");
     assert!(!out.timed_out, "analysis timed out");
 
-    let export_path = adapter.export_path(std::path::Path::new(&elf));
+    let export_path = adapter.export_path();
     let raw = std::fs::read_to_string(&export_path)
         .unwrap_or_else(|e| panic!("export not produced at {}: {e}", export_path.display()));
     let parsed: GhidraExport = serde_json::from_str(&raw).expect("export deserializes");

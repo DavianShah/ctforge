@@ -111,13 +111,43 @@ Task status legend: `[ ]` not started, `[-]` in progress, `[x]` done and verifie
     exits 2 without blocking; commands reuse `app::run`; only implemented modules
     advertised; quoted paths and workspace switching work; one-shot CLI unchanged.
 
+## Phase 8 — v0.2.0 PWN & Reverse intelligence
+
+- [x] **T080** Native ELF analysis (`analysis::elf`): ELF32/64, both endians,
+  protections, imports, exports, PLT/GOT, relocations, sections; typed errors,
+  bounded reads, no new dependency (ADR-014).
+  - Acceptance: typed errors on truncation/invalid class/endian; 8 real binaries
+    match checksec; every truncation point errors cleanly.
+- [x] **T081** Single adapter registry; dry-run uses the adapter's own `plan()`
+  (ADR-016). Fixes the checksec argv drift and the Ghidra-input-path defect.
+  - Acceptance: planned argv equals executed argv; `plan()` has no side effects.
+- [x] **T082** Deterministic rule layer with typed evidence (ADR-015).
+  - Acceptance: every outcome has a rule id and ≥1 evidence item; ordering
+    deterministic; no exploitability claims.
+- [x] **T083** PWN profiles `pwn.elf-triage` / `pwn.elf-deep`; reverse
+  `reverse.elf-deep`; profile names honoured by `plan`/`run` (previously
+  discarded).
+  - Acceptance: unknown profile is a typed error listing known ids; triage runs
+    with no external tools.
+- [x] **T084** Ghidra launcher discovery (`analyzeHeadless` vs `pyghidraRun`),
+  export parsing and validation, run-directory products (ADR-017).
+  - Acceptance: real Ghidra 12.1.2 end-to-end produces a schema-valid export and
+    findings; absent Ghidra degrades to a skip.
+- [x] **T085** checksec prefers `--format=json`; columnar text is reported
+  unrecognized rather than misparsed; ANSI stripped.
+  - Acceptance: real v2.6.0 JSON parses; columnar text never produces values.
+- [x] **T086** REPL registers `pwn` as available; `profiles` lists all four.
+- [x] **T087** Real-challenge validation on eight local binaries, with an honest
+  provenance limit; determinism verified (`real-challenge-validation/`).
+
 ## Post-MVP backlog
 
 - [ ] **T100** Artifact relationship graph and recursive extraction with quotas.
 - [ ] **T101** Deterministic rule-pack system and rule pack validation.
 - [ ] **T102** Forensics profile: ExifTool, Binwalk, YARA, PCAP/tshark.
 - [ ] **T103** Crypto profile: encodings, classical ciphers, frequency analysis, hash identification and local solvers.
-- [ ] **T104** PWN profile: GDB/pwntools, checksec, cyclic offsets, ROP helpers (dynamic steps gated).
+- [-] **T104** PWN profile — static triage/deep delivered in v0.2.0 (T083);
+  dynamic steps (GDB/pwntools, cyclic offsets, ROPgadget) remain backlog.
 - [ ] **T105** Steganography and audio/image helpers.
 - [ ] **T106** Web challenge profile with explicit endpoint scope and no broad scanning.
 - [ ] **T107** Mobile and Hardware profiles.

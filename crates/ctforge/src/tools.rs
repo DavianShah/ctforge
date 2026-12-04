@@ -143,6 +143,14 @@ pub const REGISTRY: &[ToolSpec] = &[
         category: "reverse",
         capabilities: &["reverse.decompile", "reverse.functions"],
     },
+    ToolSpec {
+        id: "reverse.pyghidra",
+        display_name: "Ghidra PyGhidra launcher",
+        executable: "pyghidraRun",
+        version_args: &["--help"],
+        category: "reverse",
+        capabilities: &["reverse.decompile", "reverse.functions"],
+    },
 ];
 
 /// Look up a registry entry by id.

@@ -58,7 +58,7 @@ pub enum Command {
         #[command(subcommand)]
         command: ArtifactCommand,
     },
-    /// Static fingerprinting of an input (not yet implemented).
+    /// Static fingerprinting of an input.
     Inspect {
         path_or_id: String,
         #[arg(long)]
@@ -68,7 +68,7 @@ pub enum Command {
         #[command(subcommand)]
         command: ToolsCommand,
     },
-    /// Produce a deterministic workflow plan (not yet implemented).
+    /// Produce a deterministic workflow plan; shows the exact argv.
     Plan {
         challenge: String,
         #[arg(short, long)]
@@ -76,11 +76,18 @@ pub enum Command {
         #[arg(short, long)]
         format: Option<String>,
     },
-    /// Run a workflow profile (not yet implemented).
+    /// Run a static workflow profile.
+    #[command(long_about = "Run a static workflow profile.\n\n\
+Profiles: reverse.elf-triage (default), reverse.elf-deep, pwn.elf-triage,\n\
+pwn.elf-deep. PWN triage needs no external tool. Deep profiles use Ghidra\n\
+when GHIDRA_HOME is set and skip it otherwise.\n\n\
+The challenge binary is never executed.")]
     Run {
         challenge: String,
-        #[arg(short, long)]
+        /// Profile id (e.g. pwn.elf-triage). Defaults to reverse.elf-triage.
+        #[arg(short, long, value_name = "PROFILE")]
         profile: Option<String>,
+        /// Requested parallel task count (validated; never exceeds profile safety).
         #[arg(short, long)]
         jobs: Option<usize>,
         #[arg(long)]
@@ -92,7 +99,7 @@ pub enum Command {
         #[command(subcommand)]
         command: FindingsCommand,
     },
-    /// Render a report from persisted records (not yet implemented).
+    /// Render a report from persisted records.
     Report {
         challenge: String,
         #[arg(short, long)]

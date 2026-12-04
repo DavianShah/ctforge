@@ -136,7 +136,7 @@ pub const MODULES: &[ModuleDef] = &[
         id: "reverse",
         title: "Reverse Engineering",
         available: true,
-        description: "Static ELF triage: identify, strings, readelf, checksec",
+        description: "ELF triage/deep: strings, readelf, checksec, Ghidra inventory",
     },
     ModuleDef {
         id: "forensics",
@@ -159,8 +159,8 @@ pub const MODULES: &[ModuleDef] = &[
     ModuleDef {
         id: "pwn",
         title: "Binary Exploitation",
-        available: false,
-        description: "GDB/pwntools helpers, dynamic debugging (planned)",
+        available: true,
+        description: "PWN triage/deep: protections, imports, PLT/GOT, structure",
     },
     ModuleDef {
         id: "web",

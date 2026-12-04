@@ -21,6 +21,7 @@ Read `README.md` and `AGENTS.md` first. This index describes which document gove
 | Completion criteria | `15-definition-of-done.md` | Required for PR/release |
 | Terminology | `16-glossary.md` | Use terms consistently |
 | Performance baseline | `performance-baseline.md` | Measured local results; no invented claims |
+| Real-challenge validation | `real-challenge-validation/` | Actual runs on local binaries; provenances stated |
 
 ## Conflict resolution
 

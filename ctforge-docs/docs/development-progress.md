@@ -871,3 +871,70 @@ Addresses B1/B2/B3 and the security findings from the release-readiness audit.
 - Verification: rendered at 80 and 120 columns (Unicode, no wrap) and 50 columns
   (ASCII fallback) in a real pty; fmt / clippy --all-features / check / test
   (235 passed) / release build all OK.
+
+## v0.2.0 — PWN & Reverse intelligence
+
+Baseline before this milestone: 235 tests, fmt/check/clippy clean. Full audit in
+`development/phase-0-baseline.md`.
+
+### Defects fixed
+
+- **D1 — Ghidra unvalidated.** Stock `analyzeHeadless` on Ghidra 12.1.2 has no
+  Jython; `.py` post-scripts aborted. Adapter now discovers `pyghidraRun` and
+  prefers it when a Python script is configured. Verified end-to-end: real
+  Ghidra 12.1.2 produced a schema-valid 22-function export through the normal
+  `run` path.
+- **D2 — checksec misparse.** Text parsing attributed the `STACK CANARY` header
+  as a canary value and kept ANSI escapes. Now requests `--format=json` (verified
+  v2.6.0) and parses it precisely; columnar text is reported unrecognized, not
+  guessed.
+- **D3 — placeholder findings.** Replaced by a typed rule layer.
+- **D4/D5 — no PWN path.** Native ELF analysis + `pwn.*` profiles added.
+- **D6 — argv drift and ignored `--profile`.** Single registry; profile threaded
+  through `plan` and `run`.
+- **D7 — Ghidra wrote into immutable inputs and during plan().** Project/export
+  dirs now live under the run directory and are created by the executor.
+
+### Added
+
+- `analysis::{facts,elf}` — bounded, bounds-checked ELF parser (ELF32/64, both
+  endians) for protections, imports, exports, PLT/GOT, relocations, sections.
+  `MAX_ELF_BYTES` 256 MiB; every count/size capped; typed `AnalysisError`.
+- `rules.rs` — deterministic rules over a `FactBundle`; typed evidence with
+  source + detection quality; whole-token function matching.
+- `adapters/registry.rs` — one construction point used by planner and executor.
+- `workflow::profiles::{ProfileSpec, resolve, describe, profile_ids}` with
+  `reverse.elf-triage`, `reverse.elf-deep`, `pwn.elf-triage`, `pwn.elf-deep`.
+- `run.rs` — new pipeline: native analysis → schedule → collect → rules →
+  persist; `run.json` records profile and native-analysis status.
+- REPL: `pwn` module available; `profiles` lists all four. Tools registry adds
+  `reverse.pyghidra`.
+
+### Bugs found and fixed by tests during development
+
+- `parse_header` dropped `shoff`, so sections would never parse.
+- Rule false positive: `__libc_start_main` matched the "main" keyword; fixed with
+  whole-token matching and exclusion of `__*` runtime helpers (regression test).
+- Evidence ids could collide across rules sharing an id; now include a slug of
+  the title.
+
+### Verification
+
+- `cargo fmt --check`, `cargo check --all-targets --all-features`,
+  `cargo clippy --all-targets --all-features -D warnings`: pass.
+- `cargo test --all-features`: **267 passed, 0 failed** (was 235).
+- Real corpus: 8 binaries, protections agree with checksec 8/8; findings match
+  ground truth, including correct silence on the hardened `duar`.
+- Deep profile on `duar` with Ghidra 12.1.2: 6/6 tasks succeeded, export
+  validated, findings evidence-backed. Two consecutive runs produced identical
+  findings and task statuses.
+- Failure injection: non-ELF, truncated ELF and absent Ghidra all produce typed
+  statuses/skips and never panic or execute the target.
+
+### Remaining limitations
+
+- ROP gadget discovery not integrated (ROPgadget/ropper absent).
+- PWN native scope is ELF metadata; no disassembly or decompilation in Rust.
+- Provenance unverified for most local corpus binaries (documented).
+- `--jobs` is validated but does not yet override the profile concurrency.
+- Dynamic/remote execution still absent by design.

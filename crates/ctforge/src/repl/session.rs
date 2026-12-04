@@ -168,18 +168,17 @@ fn handle_workspace(state: &mut ReplState, tokens: &[String]) -> Handled {
 fn handle_profiles(state: &mut ReplState) -> Handled {
     // Profiles are only meaningful inside an available module; we list the ones
     // the workflow layer actually registers.
-    let wf = crate::workflow::profiles::elf_triage();
     let mut text = String::from("Available profiles:\n");
-    text.push_str(&format!(
-        "  {} v{} — {}{}\n",
-        wf.workflow_id,
-        wf.workflow_version,
-        wf.title,
-        state
-            .module
-            .map(|m| format!(" (module: {m})"))
-            .unwrap_or_default()
-    ));
+    for id in crate::workflow::profiles::profile_ids() {
+        text.push_str(&format!(
+            "  {id} — {}{}\n",
+            crate::workflow::profiles::describe(id).unwrap_or(""),
+            state
+                .module
+                .map(|m| format!(" (module: {m})"))
+                .unwrap_or_default()
+        ));
+    }
     Handled::Print(Stream::Out, text)
 }
 
@@ -368,7 +367,10 @@ mod tests {
         let mut s = state();
         handle_line(&mut s, "use reverse");
         match handle_line(&mut s, "profiles") {
-            Handled::Print(Stream::Out, t) => assert!(t.contains("reverse.elf-triage")),
+            Handled::Print(Stream::Out, t) => {
+                assert!(t.contains("reverse.elf-triage"));
+                assert!(t.contains("pwn.elf-triage"));
+            }
             other => panic!("unexpected: {other:?}"),
         }
     }

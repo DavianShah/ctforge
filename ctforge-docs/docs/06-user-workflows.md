@@ -88,6 +88,42 @@ Expected task family, if installed:
 
 The workflow does not execute the target binary. A missing optional tool becomes a skipped task with a reason; other independent static tasks continue.
 
+## 5a. PWN triage and deep analysis
+
+```bash
+ctforge plan duar --profile pwn.elf-triage
+ctforge run duar --profile pwn.elf-triage
+ctforge run duar --profile pwn.elf-deep        # adds Ghidra, if installed
+```
+
+PWN triage needs **no external tool**: protections, imports, PLT/GOT structure
+and section flags come from CTFORGE's own ELF parser. `file`, `strings`,
+`checksec` and `readelf` are optional corroboration and degrade to
+`skipped_tool_missing`. Deep adds Ghidra and is limited to one instance at a
+time because Ghidra is memory-heavy.
+
+What to expect (verified on real binaries):
+
+- Protection findings state the property and explicitly say it is not proof of
+  exploitability.
+- Import findings name the function, give the reason, and say presence is not
+  proof of use.
+- A fully hardened binary with no dangerous imports correctly yields **no** PWN
+  findings.
+
+## 5b. Reverse deep analysis
+
+```bash
+ctforge run duar --profile reverse.elf-deep
+```
+
+Requires a Ghidra install. CTFORGE discovers `$GHIDRA_HOME/support/pyghidraRun`
+(Ghidra ≥ 12, Python scripts) or `analyzeHeadless` (Ghidra ≤ 11, Jython). The
+post-script exports a versioned JSON document; CTFORGE validates it and surfaces
+function candidates and entry points with evidence pointing at the export file.
+With no Ghidra the task is `skipped_tool_missing`, and the rest of the profile
+still runs.
+
 ## 6. Inspect findings and evidence
 
 ```bash

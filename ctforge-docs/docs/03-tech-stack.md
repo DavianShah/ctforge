@@ -31,7 +31,8 @@ Use the smallest practical dependency set. These are recommended choices; verify
 | Logging | `tracing`, `tracing-subscriber` | Structured events and filtering |
 | Hashing | `sha2` | SHA-256 for artifacts and cache keys |
 | IDs | `uuid` | Stable project/challenge/run/finding identifiers |
-| Path discovery | `which` or a small tested PATH resolver | Resolve installed executables |
+| Path discovery | `which` or a small tested PATH resolver | Resolve installed executables (implemented in `tools.rs`, no crate) |
+| ELF parsing | none — native module `analysis::elf` | ADR-014: fixed field set, bounds-checked, no dependency |
 | Temp files | `tempfile` | Safe temporary projects and test workspaces |
 | TUI (later) | `ratatui` + `crossterm` | Optional interactive dashboard; not MVP-critical |
 | Testing | Rust built-in tests; optionally `assert_cmd`, `predicates`, `insta` | CLI integration and golden-output tests |

@@ -4,6 +4,7 @@
 //! tools invoked through bounded, argument-vector process execution.
 
 pub mod adapters;
+pub mod analysis;
 pub mod app;
 pub mod cache;
 pub mod cli;
@@ -14,6 +15,7 @@ pub mod fingerprint;
 pub mod logging;
 pub mod repl;
 pub mod reporting;
+pub mod rules;
 pub mod run;
 pub mod runtime;
 pub mod sanitize;

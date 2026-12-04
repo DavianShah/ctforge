@@ -49,8 +49,15 @@ async fn argv_seen_by_fake(input_path: &Path) -> Vec<String> {
 #[tokio::test]
 async fn fake_checksec_receives_single_attached_file_arg() {
     let argv = argv_seen_by_fake(Path::new("/tmp/challenge.bin")).await;
-    // Exactly one argument, in the attached `--file=<path>` form.
-    assert_eq!(argv, vec!["--file=/tmp/challenge.bin".to_string()]);
+    // The path is one attached `--file=<path>` element (v2.6.0 rejects the
+    // separated form), plus the structured-output request.
+    assert_eq!(
+        argv,
+        vec![
+            "--file=/tmp/challenge.bin".to_string(),
+            "--format=json".to_string()
+        ]
+    );
     // Guard against the v2.6.0-breaking separated form.
     assert!(!argv.iter().any(|a| a == "--file"));
 }
@@ -58,6 +65,7 @@ async fn fake_checksec_receives_single_attached_file_arg() {
 #[tokio::test]
 async fn fake_checksec_receives_path_with_spaces_intact() {
     let argv = argv_seen_by_fake(Path::new("/tmp/my challenge file")).await;
-    assert_eq!(argv, vec!["--file=/tmp/my challenge file".to_string()]);
-    assert_eq!(argv.len(), 1, "space must not split the argument");
+    assert_eq!(argv[0], "--file=/tmp/my challenge file");
+    assert_eq!(argv.len(), 2, "space must not split the argument");
+    assert_eq!(argv[1], "--format=json");
 }

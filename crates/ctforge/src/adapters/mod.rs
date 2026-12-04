@@ -11,6 +11,7 @@ pub mod ghidra;
 pub mod ghidra_export;
 pub mod ghidra_script;
 pub mod readelf;
+pub mod registry;
 pub mod strings;
 
 use crate::runtime::ExecutionOutcome;
